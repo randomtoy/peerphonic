@@ -18,10 +18,14 @@ const (
 )
 
 type discoveryCheck struct {
-	expires time.Time
-	status  ports.DiscoveryStatus
-	done    chan struct{}
-	cancel  context.CancelFunc
+	expires  time.Time
+	retryAt  time.Time
+	status   ports.DiscoveryStatus
+	done     chan struct{}
+	listed   chan struct{}
+	ready    map[string]chan struct{}
+	observed map[string]ports.DiscoveryState
+	cancel   context.CancelFunc
 }
 
 type DiscoveryChecks struct {
@@ -82,12 +86,14 @@ func (s *DiscoverySettingsService) refreshChanged(before, after ports.DiscoveryS
 	}
 }
 
-// startCheck requires checks.mu. Each entry has one writer. Closing done
-// publishes the result to all callers waiting for that connection.
+// startCheck requires checks.mu. Searches may use each completed capability
+// probe immediately. Manual checks wait for the full status, including tracker tests.
 func (s *DiscoverySettingsService) startCheck(record ports.DiscoverySettingsRecord, id string, retry bool) *discoveryCheck {
 	m := s.checks
 	ctx, cancel := context.WithCancel(m.ctx)
-	entry := &discoveryCheck{done: make(chan struct{}), cancel: cancel, status: unknownStatus(id)}
+	entry := &discoveryCheck{done: make(chan struct{}), listed: make(chan struct{}), cancel: cancel, status: unknownStatus(id)}
+	start := m.now().UTC()
+	entry.status.CheckedAt = &start
 	options := ports.DiscoveryProbeOptions{Managed: id == ManagedJackettID}
 	if old := m.entries[id]; old != nil {
 		old.cancel()
@@ -102,6 +108,26 @@ func (s *DiscoverySettingsService) startCheck(record ports.DiscoverySettingsReco
 				entry.expires = old.expires // retries must not extend healthy entries
 			}
 		}
+	}
+	options.OnSelection = func(selected []ports.IndexerSelection) {
+		// With no indexers to schedule, wait for the definitive server status.
+		if len(selected) == 0 {
+			return
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		entry.ready = make(map[string]chan struct{}, len(selected))
+		for _, item := range selected {
+			entry.ready[item.ID] = make(chan struct{})
+			entry.status.Indexers = append(entry.status.Indexers, ports.IndexerStatus{ID: item.ID, State: ports.DiscoveryUnknown, Tracker: ports.DiscoveryUnknown})
+		}
+		close(entry.listed)
+	}
+	options.OnIndexer = func(i int, item ports.IndexerStatus) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		entry.status.Indexers[i] = item
+		close(entry.ready[item.ID])
 	}
 	m.entries[id] = entry
 	if ctx.Err() != nil {
@@ -118,15 +144,34 @@ func (s *DiscoverySettingsService) startCheck(record ports.DiscoverySettingsReco
 			return
 		}
 		conn, key, err := s.resolve(record, id)
+		status := unknownStatus(id)
 		if err != nil {
-			entry.status.Authorization = ports.DiscoveryUnavailable
+			status.Authorization = ports.DiscoveryUnavailable
 		} else {
-			entry.status = m.probe.Check(ctx, conn, key, options)
+			status = m.probe.Check(ctx, conn, key, options)
 		}
-		now := m.now().UTC()
-		entry.status.CheckedAt = &now
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		status.CheckedAt = entry.status.CheckedAt
+		// Completing a slower probe must not overwrite search feedback.
+		if len(entry.observed) > 0 {
+			if entry.status.Authorization != ports.DiscoveryUnknown {
+				status.Authorization = entry.status.Authorization
+			}
+			for i, item := range status.Indexers {
+				if outcome, ok := entry.observed[item.ID]; ok && outcome != ports.DiscoveryDenied {
+					status.Indexers[i].Tracker = outcome
+				}
+			}
+		}
+		entry.status = status
+		entry.observed = nil
+		checked := m.now()
 		if entry.expires.IsZero() {
-			entry.expires = now.Add(capabilityLifetime)
+			entry.expires = checked.Add(capabilityLifetime)
+		}
+		if needsCapabilityRetry(status) {
+			entry.retryAt = checked.Add(capabilityRetryDelay)
 		}
 	})
 	return entry
@@ -136,7 +181,8 @@ func (m *DiscoveryChecks) cached(id string) (ports.DiscoveryStatus, bool) {
 	entry := m.entries[id]
 	if entry != nil {
 		if checking(entry) {
-			pending := unknownStatus(id)
+			pending := entry.status
+			pending.Indexers = slices.Clone(pending.Indexers)
 			pending.Checking = true
 			return pending, false
 		}
@@ -175,10 +221,10 @@ func (s *DiscoverySettingsService) Statuses(ctx context.Context, actor domain.Us
 // CheckConnection refreshes on explicit request. Search callers can reuse a
 // recent result. Concurrent callers share the same in-flight probe.
 func (s *DiscoverySettingsService) CheckConnection(ctx context.Context, actor domain.User, id string, force bool) (ports.DiscoveryStatus, error) {
-	return s.checkConnection(ctx, actor, id, force, nil)
+	return s.checkConnection(ctx, actor, id, force, nil, "")
 }
 
-func (s *DiscoverySettingsService) checkConnection(ctx context.Context, actor domain.User, id string, force bool, version *int64) (ports.DiscoveryStatus, error) {
+func (s *DiscoverySettingsService) checkConnection(ctx context.Context, actor domain.User, id string, force bool, version *int64, indexerID string) (ports.DiscoveryStatus, error) {
 	if !actor.HasPermission(domain.PermissionSourcesManage) {
 		return ports.DiscoveryStatus{}, ports.ErrForbidden
 	}
@@ -205,33 +251,49 @@ func (s *DiscoverySettingsService) checkConnection(ctx context.Context, actor do
 		return ports.DiscoveryStatus{}, ports.ErrNotFound
 	}
 	status, fresh := m.cached(id)
+	entry := m.entries[id]
 	retry := fresh && !force && status.Authorization != ports.DiscoveryDenied
-	if retry && !needsCapabilityRetry(status, m.now()) {
+	if retry && (entry.retryAt.IsZero() || m.now().Before(entry.retryAt)) {
 		m.mu.Unlock()
 		return status, nil
 	}
-	entry := m.entries[id]
 	if !status.Checking {
 		entry = s.startCheck(record, id, retry)
 	}
 	m.mu.Unlock()
+	// A manual check waits for done. A search can proceed as soon as the
+	// selection, or the requested indexer's capabilities, are available.
+	var listed <-chan struct{}
+	if version != nil {
+		listed = entry.listed
+	}
 	select {
 	case <-ctx.Done():
 		return ports.DiscoveryStatus{}, ctx.Err()
 	case <-entry.done:
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if m.entries[id] != entry {
-			return ports.DiscoveryStatus{}, ports.ErrDiscoverySettingsConflict
+	case <-listed:
+		if indexerID != "" {
+			select {
+			case <-ctx.Done():
+				return ports.DiscoveryStatus{}, ctx.Err()
+			case <-entry.done:
+			case <-entry.ready[indexerID]:
+			}
 		}
-		return entry.status, nil
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries[id] != entry {
+		return ports.DiscoveryStatus{}, ports.ErrDiscoverySettingsConflict
+	}
+	result := entry.status
+	if checking(entry) {
+		result.Indexers = slices.Clone(result.Indexers)
+	}
+	return result, nil
 }
 
-func needsCapabilityRetry(status ports.DiscoveryStatus, now time.Time) bool {
-	if now.Sub(*status.CheckedAt) < capabilityRetryDelay {
-		return false
-	}
+func needsCapabilityRetry(status ports.DiscoveryStatus) bool {
 	if status.Server != ports.DiscoveryAvailable {
 		return true
 	}
@@ -259,10 +321,11 @@ func checking(entry *discoveryCheck) bool {
 func (m *DiscoveryChecks) ObserveSearch(snapshot ports.DiscoveryStatus, indexerID string, outcome ports.DiscoveryState) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	current, fresh := m.cached(snapshot.ConnectionID)
-	if !fresh || current.CheckedAt != snapshot.CheckedAt {
+	entry := m.entries[snapshot.ConnectionID]
+	if entry == nil || entry.status.CheckedAt != snapshot.CheckedAt {
 		return
 	}
+	current := &entry.status
 	for i, item := range current.Indexers {
 		if item.ID != indexerID {
 			continue
@@ -278,9 +341,14 @@ func (m *DiscoveryChecks) ObserveSearch(snapshot ports.DiscoveryStatus, indexerI
 		default:
 			return
 		}
+		if checking(entry) {
+			if entry.observed == nil {
+				entry.observed = make(map[string]ports.DiscoveryState)
+			}
+			entry.observed[indexerID] = outcome
+		}
 		current.Indexers = slices.Clone(current.Indexers)
 		current.Indexers[i] = item
-		m.entries[snapshot.ConnectionID].status = current
 		return
 	}
 }

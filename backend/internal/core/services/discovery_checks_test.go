@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -283,4 +284,85 @@ func TestPartialCapabilityFailureRetriesOnlyFailedIndexer(t *testing.T) {
 	check(ports.DiscoveryAvailable, 1, 2)
 	now = start.Add(6 * time.Hour)
 	check(ports.DiscoveryAvailable, 2, 3)
+}
+
+func TestSearchPublishesResultsWhileSiblingCapabilitiesArePending(t *testing.T) {
+	for _, automatic := range []bool{false, true} {
+		name := "selected"
+		if automatic {
+			name = "discovered"
+		}
+		t.Run(name, func(t *testing.T) {
+			release := make(chan struct{})
+			slow := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Query().Get("t") {
+				case "indexers":
+					io.WriteString(w, `<indexers><indexer configured="true" id="slow"/><indexer configured="true" id="fast"/></indexers>`)
+				case "caps":
+					if strings.Contains(r.URL.Path, "/slow/") {
+						close(slow)
+						select {
+						case <-release:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					io.WriteString(w, `<caps><searching><search available="yes" supportedParams="q"/></searching><categories><category id="3000"/></categories></caps>`)
+				case "search":
+					io.WriteString(w, `<rss><channel><item><title>Winter</title><link>https://example.invalid/file</link></item></channel></rss>`)
+				default:
+					t.Error("unexpected request")
+				}
+			}))
+			t.Cleanup(server.Close)
+			client := torznab.New()
+			s := newProbeService(t, nil)
+			s.checks.probe = client
+			actor := domain.User{Username: "manager", Role: domain.UserRoleAdmin}
+			key := "secret"
+			conn := ports.DiscoveryConnection{Name: "Library", Provider: "jackett", URL: server.URL + "/api/v2.0/indexers/all/results/torznab/api", TimeoutSeconds: 30}
+			if !automatic {
+				conn.Indexers = []ports.IndexerSelection{{ID: "slow"}, {ID: "fast"}}
+			}
+			settings, err := s.Update(t.Context(), actor, DiscoverySettingsUpdate{Connections: []DiscoveryConnectionUpdate{{DiscoveryConnection: conn, APIKey: &key}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := NewSearchSessions(t.Context(), func(actor domain.User, q domain.CollectionSearchQuery) (*CollectionSearch, error) {
+				return NewCollectionSearch(s, client.NewSearch(), actor, q)
+			}, nil, nil, DiscoveryImporters{})
+			t.Cleanup(m.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			select {
+			case <-slow:
+			case <-ctx.Done():
+				t.Fatal("slow probe never started")
+			}
+			start, err := m.Start(ctx, actor, domain.CollectionSearchQuery{Text: "winter", Scope: domain.SearchAllCollections})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for {
+				got, err := m.Poll(actor, start.ID, SearchOptions{Limit: 10})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.State == SearchRunning && got.Total == 1 && len(got.Sources) == 2 && got.Sources[1].State == SearchCompleted {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatalf("fast result blocked: %+v", got.Sources)
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			close(release)
+			status, err := s.CheckConnection(ctx, actor, settings.Connections[0].ID, false)
+			if err != nil || len(status.Indexers) != 2 || status.Indexers[1].Tracker != ports.DiscoveryAvailable {
+				t.Fatalf("lost early search feedback: %+v %v", status, err)
+			}
+		})
+	}
 }

@@ -290,7 +290,7 @@ type searchOutcome struct {
 	err        error
 }
 
-// Expand a connection's default selection as soon as its probe completes.
+// Expand a connection's default selection as soon as its indexers are known.
 // No worker waits for slower connections before publishing its results.
 func (m *SearchSessions) run(ctx context.Context, s *searchSession, pending []*sessionSource) {
 	done := make(chan searchOutcome, searchParallelism)
@@ -349,7 +349,7 @@ func (s *searchSession) fetch(ctx context.Context, source *sessionSource) search
 		result.page, result.err = s.search.SearchIndexer(ctx, s.settingsVersion, source.ConnectionID, source.IndexerID, source.cursor, searchBatchSize)
 		return result
 	}
-	status, err := s.search.settings.checkConnection(ctx, s.search.actor, source.ConnectionID, false, &s.settingsVersion)
+	status, err := s.search.settings.checkConnection(ctx, s.search.actor, source.ConnectionID, false, &s.settingsVersion, "")
 	if err != nil {
 		result.err = err
 		return result

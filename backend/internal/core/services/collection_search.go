@@ -31,7 +31,7 @@ func NewCollectionSearch(settings *DiscoverySettingsService, provider ports.Inde
 
 func (s *CollectionSearch) SearchIndexer(ctx context.Context, version int64, connectionID, indexerID, cursor string, limit int) (ports.CollectionSearchPage, error) {
 	var empty ports.CollectionSearchPage
-	snapshot, err := s.settings.checkConnection(ctx, s.actor, connectionID, false, &version)
+	snapshot, err := s.settings.checkConnection(ctx, s.actor, connectionID, false, &version, indexerID)
 	if err != nil {
 		return empty, err
 	}
@@ -75,8 +75,8 @@ func (s *CollectionSearch) SearchIndexer(ctx context.Context, version int64, con
 func (m *DiscoveryChecks) current(snapshot ports.DiscoveryStatus) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	current, ok := m.cached(snapshot.ConnectionID)
-	return ok && current.CheckedAt == snapshot.CheckedAt
+	entry := m.entries[snapshot.ConnectionID]
+	return entry != nil && entry.status.CheckedAt == snapshot.CheckedAt
 }
 
 func searchableIndexer(snapshot ports.DiscoveryStatus, id string) (ports.IndexerStatus, error) {

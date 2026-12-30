@@ -325,3 +325,41 @@ func TestLoadMoreRetriesTransientFailureAndHonorsCancel(t *testing.T) {
 		}
 	})
 }
+
+type emptySelectionProbe struct{ finish chan struct{} }
+
+func (p emptySelectionProbe) Check(ctx context.Context, c ports.DiscoveryConnection, _ string, options ports.DiscoveryProbeOptions) ports.DiscoveryStatus {
+	options.OnSelection(nil)
+	select {
+	case <-p.finish:
+	case <-ctx.Done():
+	}
+	status := unknownStatus(c.ID)
+	status.Server, status.Authorization = ports.DiscoveryAvailable, ports.DiscoveryAvailable
+	return status
+}
+
+func TestEmptySelectionWaitsForFinalStatus(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probe := emptySelectionProbe{finish: make(chan struct{})}
+		checks := NewDiscoveryChecks(t.Context(), probe)
+		t.Cleanup(checks.Close)
+		settings := NewDiscoverySettingsService(sessionSettings{}, nil, &ManagedJackett{Key: func() (string, error) { return "key", nil }}, checks)
+		m := NewSearchSessions(t.Context(), func(actor domain.User, q domain.CollectionSearchQuery) (*CollectionSearch, error) {
+			return NewCollectionSearch(settings, nil, actor, q)
+		}, nil, nil, DiscoveryImporters{})
+		t.Cleanup(m.Close)
+		actor := domain.User{Username: "manager", Role: domain.UserRoleAdmin}
+		start, err := m.Start(t.Context(), actor, domain.CollectionSearchQuery{Text: "Winter", Scope: domain.SearchMusic})
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		close(probe.finish)
+		synctest.Wait()
+		result, err := m.Poll(actor, start.ID, SearchOptions{Limit: 10})
+		if err != nil || result.State != SearchCompleted || result.Total != 0 {
+			t.Fatalf("expected a successful empty search: %+v, %v", result, err)
+		}
+	})
+}

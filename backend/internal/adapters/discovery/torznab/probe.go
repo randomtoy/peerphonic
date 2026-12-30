@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
@@ -121,18 +122,33 @@ func (c *Client) Check(ctx context.Context, conn ports.DiscoveryConnection, key 
 	}
 	status.Indexers = make([]ports.IndexerStatus, len(selected))
 	reached := make([]bool, len(selected))
+	if options.OnSelection != nil {
+		options.OnSelection(selected)
+	}
+	var next atomic.Int64
 	var wg sync.WaitGroup
-	for worker := 0; worker < min(parallelChecks, len(selected)); worker++ {
+	for range min(parallelChecks, len(selected)) {
 		wg.Go(func() {
-			for i := worker; i < len(selected); i += parallelChecks {
-				id := selected[i].ID
-				if item, ok := options.Cached[id]; ok {
-					status.Indexers[i], reached[i] = item, true
-					continue
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(selected) {
+					return
 				}
+				id := selected[i].ID
+				item, cached := options.Cached[id]
 				probeCtx, cancel := context.WithTimeout(ctx, timeout)
-				status.Indexers[i], reached[i] = c.checkIndexer(probeCtx, conn, r, id, key, managed)
+				reached[i] = cached
+				if !cached {
+					item, reached[i] = c.checkIndexer(probeCtx, conn, r, id, key)
+				}
+				if options.OnIndexer != nil {
+					options.OnIndexer(i, item)
+				}
+				if !cached && managed && item.Capabilities != nil && id != "all" && c.testTracker != nil {
+					item.Tracker = c.testTracker(probeCtx, id)
+				}
 				cancel()
+				status.Indexers[i] = item
 			}
 		})
 	}
@@ -150,7 +166,7 @@ func (c *Client) Check(ctx context.Context, conn ports.DiscoveryConnection, key 
 	return status
 }
 
-func (c *Client) checkIndexer(ctx context.Context, conn ports.DiscoveryConnection, r route, id, key string, managed bool) (ports.IndexerStatus, bool) {
+func (c *Client) checkIndexer(ctx context.Context, conn ports.DiscoveryConnection, r route, id, key string) (ports.IndexerStatus, bool) {
 	item := ports.IndexerStatus{ID: id, Tracker: ports.DiscoveryUnknown, State: ports.DiscoveryInvalidResponse}
 	endpoint := r.forIndexer(id, conn)
 	if endpoint == "" {
@@ -162,8 +178,6 @@ func (c *Client) checkIndexer(ctx context.Context, conn ports.DiscoveryConnectio
 		item.Capabilities = parseCapabilities(result.data)
 		if item.Capabilities == nil {
 			item.State = ports.DiscoveryInvalidResponse
-		} else if managed && id != "all" && c.testTracker != nil {
-			item.Tracker = c.testTracker(ctx, id)
 		}
 	}
 	return item, result.reached

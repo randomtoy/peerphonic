@@ -54,6 +54,10 @@ type DiscoveryProbeOptions struct {
 	Managed bool
 	// Reuse successful capabilities when retrying a partial outage.
 	Cached map[string]IndexerStatus
+	// Publish the selection before reporting each capability result.
+	// Individual results may arrive concurrently, in any order.
+	OnSelection func([]IndexerSelection)
+	OnIndexer   func(int, IndexerStatus)
 }
 
 // DiscoveryProbe reports sanitized outcomes, including partial failures.
