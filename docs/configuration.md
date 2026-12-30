@@ -146,6 +146,59 @@ Check for `checking: true` while a probe is pending. Completed results include
 `timeout` and `invalid_response`. A reachable server can still report a failed
 indexer. Use the final Torznab URL because probes do not follow redirects.
 
+### Configure RuTracker in managed Jackett
+
+These operations require `sources.manage` and the optional **managed** Jackett.
+Keep its administrative port private. Peerphonic uses the sidecar's local
+dashboard session for setup and tracker tests. A Jackett dashboard password
+prevents automatic login. The API key remains separate and is used for
+Torznab. Configure external Jackett and Prowlarr instances in their own UIs.
+
+Use the base path `/api/v1/settings/discovery/managed-jackett/rutracker`.
+Send JSON over HTTPS with `Content-Type: application/json` for both writes.
+The API accepts no query parameters, connection IDs or destination URLs.
+
+1. **GET** the base path to read `{"configured":false}` or
+   `{"configured":true}`. This reads Jackett's configured indexers without
+   opening a login form. Use the discovery connection check for reachability.
+2. **POST** `{}` to the base path followed by `/setup` when the user starts
+   setup. Jackett requests the tracker login page. Peerphonic returns
+   `setupId`, `expiresAt` and, when needed, a `captchaImage` data URL.
+   Display the image to the user. Only the latest form is valid, for five
+   minutes and for the Peerphonic account that opened it.
+3. **PUT** the completed form to the base path. Omit `captchaText` when
+   no image was returned.
+
+```json
+{
+  "setupId": "ID_FROM_SETUP",
+  "username": "TRACKER_USERNAME",
+  "password": "TRACKER_PASSWORD",
+  "captchaText": "ANSWER_FROM_USER"
+}
+```
+
+Jackett checks the login and tests the indexer. A successful response is
+`{"configured":true}`. Reload the settings version and repeat any earlier
+search before importing. An empty managed indexer selection automatically
+includes configured trackers. For an explicit selection, add `rutracker`
+to `jackettIndexers` if needed.
+
+Peerphonic keeps the form binding in memory. It does not persist the tracker
+credentials, cookies, image or answer. Each submission to Jackett consumes
+the form, including failed attempts. After a timeout, check the configuration
+before opening another form.
+
+| HTTP status | Meaning |
+| --- | --- |
+| 400 / 415 | Correct the fields or JSON content type. |
+| 401 / 403 | Authenticate with a Peerphonic account that has `sources.manage`. |
+| 404 | Managed Jackett is disabled. |
+| 409 | Another operation is running, or the form expired or was replaced. |
+| 422 | Jackett rejected the credentials or CAPTCHA. Start a new setup. |
+| 429 | Wait before retrying. |
+| 502 / 504 | Check sidecar access, the response from Jackett and the timeout. |
+
 ### Search sessions
 
 Open **Sources → Torrent discovery** or use the API with `sources.manage`.
