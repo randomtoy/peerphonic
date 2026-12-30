@@ -35,6 +35,12 @@ func TestCatalogIntegration(t *testing.T) {
 	if err := catalog.ReplaceProviderTracks(ctx, "local", []domain.TrackSource{source}, nil); err != nil {
 		t.Fatalf("ReplaceProviderTracks() error = %v", err)
 	}
+	if ok, err := catalog.HasSourceKeys(ctx, "local", []string{source.Ref.Key}); err != nil || !ok {
+		t.Fatalf("stored source: %v, %v", ok, err)
+	}
+	if ok, err := catalog.HasSourceKeys(ctx, "local", []string{source.Ref.Key, "missing"}); err != nil || ok {
+		t.Fatalf("incomplete sources: %v, %v", ok, err)
+	}
 	stored, err := catalog.Track(ctx, track.ID)
 	if err != nil || stored.Title != track.Title {
 		t.Fatalf("Track() = %#v, %v", stored, err)

@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -87,12 +88,12 @@ func saveTrackSource(ctx context.Context, tx *transaction, source domain.TrackSo
 		discoveredAt = source.DiscoveredAt.UTC().Format(time.RFC3339Nano)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO track_sources (
-		track_id, provider, source_key, discovered_at
-	) VALUES (?, ?, ?, ?)
+		track_id, provider, source_key, discovered_at, content_kind
+	) VALUES (?, ?, ?, ?, ?)
 	ON CONFLICT(provider, source_key) DO UPDATE SET
 		track_id = excluded.track_id,
-		discovered_at = excluded.discovered_at`,
-		track.ID, source.Ref.Provider, source.Ref.Key, discoveredAt,
+		discovered_at = excluded.discovered_at, content_kind = excluded.content_kind`,
+		track.ID, source.Ref.Provider, source.Ref.Key, discoveredAt, cmp.Or(source.ContentKind, domain.ContentUnknown),
 	); err != nil {
 		return fmt.Errorf("save source for track %q: %w", track.ID, err)
 	}

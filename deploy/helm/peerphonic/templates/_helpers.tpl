@@ -72,3 +72,7 @@ app.kubernetes.io/name: {{ include "peerphonic.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: postgresql
 {{- end }}
+
+{{- define "peerphonic.jackettClaimName" -}}
+{{- default (printf "%s-jackett" (include "peerphonic.fullname" .)) .Values.jackett.persistence.existingClaim }}
+{{- end }}

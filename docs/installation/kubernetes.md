@@ -5,6 +5,7 @@ The Helm chart installs:
 - one Peerphonic backend pod;
 - the optional administration dashboard and independent listener player;
 - a dedicated PostgreSQL StatefulSet and PVC by default;
+- an optional Jackett sidecar with its own PVC
 - an optional slskd sidecar sharing the Peerphonic data PVC;
 - Services for HTTP, BitTorrent TCP/UDP, and Soulseek TCP;
 - optional Ingress and scheduled metadata backups.
@@ -100,6 +101,40 @@ helm upgrade --install peerphonic \
   --create-namespace \
   --values peerphonic-values.yaml
 ```
+
+## Enable managed Jackett
+
+For external Jackett or Prowlarr servers, use
+[Settings → Torrent discovery](../user-guide.md#set-up-torrent-discovery).
+Enter the Torznab URL reachable from the pod and the API key separately
+over HTTPS. Peerphonic encrypts these keys in the database. Preserve
+`/data/peerphonic.auth.key` on the backend PVC even with PostgreSQL.
+External connections work with or without the sidecar.
+
+For a managed sidecar, generate a random key with `openssl rand -hex 16`.
+Store it as `jackett-api-key` in the Secret selected by `auth.existingSecret`.
+Override the name with `auth.keys.jackettApiKey`. If Helm creates the Secret, provide
+`jackett.apiKey` in a private values file.
+
+```yaml
+jackett:
+  enabled: true
+  timeoutSeconds: 15
+  persistence:
+    size: 1Gi
+```
+
+The sidecar listens on loopback and has no Service. The chart keeps its PVC
+when disabled or uninstalled. Use `jackett.persistence.existingClaim` to reuse
+an existing configuration. The mounted key must match the key Jackett saved on
+first start. Back up this claim separately from Peerphonic. The dashboard
+allows **Configure RuTracker** and **Check** without opening port 9117.
+See [discovery diagnostics](../operations.md#torrent-discovery-diagnostics)
+if the tracker is unavailable.
+
+To disable the sidecar, set `jackett.enabled: false` and upgrade the release.
+Keep the key and claim for a later upgrade. When reusing a retained PVC, put
+its name in `jackett.persistence.existingClaim` before enabling the sidecar.
 
 ## Listener player
 

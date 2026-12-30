@@ -19,8 +19,11 @@ type SourceImport struct {
 	Name      string
 	SourceID  string
 	Tracks    int
+	Warnings  int
 	State     SourceImportState
 	Error     string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// RetryFrom is derived from the available metadata when listing failed jobs.
+	RetryFrom SourceImportState `json:"-"`
 }

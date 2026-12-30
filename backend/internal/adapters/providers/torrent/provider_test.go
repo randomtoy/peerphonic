@@ -912,6 +912,20 @@ func TestStreamingProviderReadsPersistedTorrentFileAndArtwork(t *testing.T) {
 		transfers[0].TotalBytes != info.TotalLength() || transfers[0].ActiveStreams != 1 {
 		t.Fatalf("Transfers() while open = %#v, %v", transfers, err)
 	}
+	// Cancel a metadata-only lookup of the exact hash while this stream is open.
+	previewCtx, cancelPreview := context.WithCancel(ctx)
+	metadataFile := filepath.Join(metadataRoot, catalog.InfoHash+".torrent")
+	if err := os.Rename(metadataFile, metadataFile+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	_, done := startPreview(t, previewCtx, NewPreviewer(provider), metainfo.NewHashFromHex(catalog.InfoHash))
+	cancelPreview()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel preview: %v", err)
+	}
+	if err := os.Rename(metadataFile+".saved", metadataFile); err != nil {
+		t.Fatal(err)
+	}
 	streamed, err := io.ReadAll(resolved.Content)
 	resolved.Content.Close()
 	if err != nil || !bytes.Equal(streamed, media) {
@@ -1021,4 +1035,47 @@ func torrentBytes(t *testing.T, info metainfo.Info) []byte {
 		t.Fatal(err)
 	}
 	return buffer.Bytes()
+}
+
+func TestManagedSourcesInspectsMetadataWithoutRegisteringFiles(t *testing.T) {
+	t.Parallel()
+	root, cache := t.TempDir(), t.TempDir()
+	provider, err := NewStreaming(root, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	data := discographyMetadata(t)
+	preview, err := ParseCatalog(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, preview.InfoHash+".torrent"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(cache, filepath.FromSlash(preview.Files[0].Path))
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sources, err := provider.ManagedSources(t.Context())
+	if err != nil || len(sources) != 1 || sources[0].Tracks != len(preview.Tracks) || sources[0].ID != preview.InfoHash {
+		t.Fatalf("ManagedSources() = %+v, err = %v", sources, err)
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("listing migrated a legacy file: %v", err)
+	}
+	if _, err := provider.OpenArtwork(t.Context(), preview.Tracks[0].Track.CoverArtID); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("unregistered artwork error = %v, want not found", err)
+	}
+
+	if _, err := provider.ReadCatalog(bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy file remains after registration: %v", err)
+	}
 }

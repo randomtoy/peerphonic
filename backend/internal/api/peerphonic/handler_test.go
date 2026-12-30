@@ -3,6 +3,7 @@ package peerphonic
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,8 @@ import (
 type cacheStatusStub struct{}
 
 type sourceImporterStub struct {
+	err      error
+	jobID    string
 	contents string
 }
 
@@ -82,13 +85,13 @@ type sourceManagerStub struct {
 	managementError error
 }
 
-func (s *sourceImporterStub) Import(_ context.Context, source io.Reader) (ports.SourceImportResult, error) {
+func (s *sourceImporterStub) Import(_ context.Context, source io.Reader, _ domain.ContentKind) (ports.SourceImportResult, error) {
 	contents, err := io.ReadAll(source)
 	if err != nil {
 		return ports.SourceImportResult{}, err
 	}
 	s.contents = string(contents)
-	return ports.SourceImportResult{SourceID: "abc", Name: "Album", Tracks: 2}, nil
+	return ports.SourceImportResult{SourceID: "abc", Name: "Album", Tracks: 2, JobID: s.jobID, Warnings: 1}, s.err
 }
 
 func (cacheStatusStub) Stats(context.Context) (domain.CacheStats, error) {
@@ -187,12 +190,25 @@ func (s *sourceSearcherStub) PreviewCollection(
 	return s.collection, s.collectionErr
 }
 
-func (s *uriImporterStub) ImportURI(_ context.Context, uri string) (domain.SourceImport, error) {
+func (s *uriImporterStub) ImportURI(_ context.Context, uri string, _ *ports.SourceReview) (domain.SourceImport, error) {
 	s.uri = uri
 	return domain.SourceImport{
 		ID: "job-1", Provider: "torrent", SourceID: "abc", Name: "Album",
 		State: domain.SourceImportStateFetching, CreatedAt: time.Unix(1, 0), UpdatedAt: time.Unix(2, 0),
 	}, nil
+}
+
+func (s *uriImporterStub) RetrySourceImport(_ context.Context, id string, updatedAt time.Time, from domain.SourceImportState) (domain.SourceImport, error) {
+	for _, job := range s.items {
+		if job.ID == id {
+			if !job.UpdatedAt.Equal(updatedAt) || job.RetryFrom != from {
+				return domain.SourceImport{}, ports.ErrImportChanged
+			}
+			job.State, job.RetryFrom = from, ""
+			return job, nil
+		}
+	}
+	return domain.SourceImport{}, ports.ErrNotFound
 }
 
 func (s *uriImporterStub) SourceImports(context.Context) ([]domain.SourceImport, error) {
@@ -630,8 +646,31 @@ func TestTorrentImportRequiresBasicAuthentication(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusCreated || importer.contents != "torrent" ||
 		!strings.Contains(response.Body.String(), `"id":"abc"`) ||
-		!strings.Contains(response.Body.String(), `"tracks":2`) {
+		!strings.Contains(response.Body.String(), `"tracks":2`) || !strings.Contains(response.Body.String(), `"warnings":1`) {
 		t.Fatalf("status = %d, body = %s, imported = %q", response.Code, response.Body.String(), importer.contents)
+	}
+	importer.jobID = "queued"
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/torrents", strings.NewReader("torrent"))
+	request.SetBasicAuth("alice", "secret")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"jobId":"queued"`) {
+		t.Fatalf("queued import: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestRegistrationFailureDoesNotLeakCatalogErrors(t *testing.T) {
+	err := fmt.Errorf("%w: private database details", ports.ErrImportRegistration)
+	handler := NewHandler(nil, &sourceImporterStub{err: err}, nil, nil, nil, nil, "alice", "secret")
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/torrents", strings.NewReader("torrent"))
+	request.SetBasicAuth("alice", "secret")
+	upload, discovery := httptest.NewRecorder(), httptest.NewRecorder()
+	handler.ServeHTTP(upload, request)
+	writeMetadataReceipt(discovery, services.MetadataReceipt{}, err, true)
+	for _, response := range []*httptest.ResponseRecorder{upload, discovery} {
+		if response.Code != http.StatusInternalServerError || strings.TrimSpace(response.Body.String()) != ports.ErrImportRegistration.Error() {
+			t.Fatalf("registration error: %d %q", response.Code, response.Body.String())
+		}
 	}
 }
 
@@ -639,7 +678,7 @@ func TestMagnetImportIsAsynchronousAndListed(t *testing.T) {
 	t.Parallel()
 
 	importer := &uriImporterStub{items: []domain.SourceImport{{
-		ID: "job-1", Provider: "torrent", SourceID: "abc", Name: "Album", Tracks: 4,
+		ID: "job-1", Provider: "torrent", SourceID: "abc", Name: "Album", Tracks: 4, Warnings: 2,
 		State: domain.SourceImportStateReady, CreatedAt: time.Unix(1, 0), UpdatedAt: time.Unix(2, 0),
 	}}}
 	handler := NewHandler(nil, nil, importer, nil, nil, nil, "alice", "secret")
@@ -666,9 +705,47 @@ func TestMagnetImportIsAsynchronousAndListed(t *testing.T) {
 	request.SetBasicAuth("alice", "secret")
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"tracks":4`) ||
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"tracks":4`) || !strings.Contains(response.Body.String(), `"warnings":2`) ||
 		!strings.Contains(response.Body.String(), `"state":"ready"`) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+}
+
+func TestRetryImportUsesListedAttempt(t *testing.T) {
+	importer := &uriImporterStub{items: []domain.SourceImport{{
+		ID: "job", State: domain.SourceImportStateFailed, RetryFrom: domain.SourceImportStateScanning,
+		UpdatedAt: time.Unix(1, 123).UTC(),
+	}}}
+	handler := NewHandler(nil, nil, importer, nil, nil, nil, "alice", "secret")
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/v1/imports"+path, strings.NewReader(body))
+		req.SetBasicAuth("alice", "secret")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	list := call("GET", "", "")
+	var jobs sourceImportsResponse
+	if err := json.Unmarshal(list.Body.Bytes(), &jobs); err != nil || len(jobs.Imports) != 1 {
+		t.Fatal(list.Body.String())
+	}
+	job := jobs.Imports[0]
+	body := fmt.Sprintf(`{"updatedAt":%q,"retryFrom":%q}`, job.UpdatedAt, job.RetryFrom)
+	for _, test := range []struct {
+		path, body string
+		want       int
+	}{
+		{"/job/retry", "{}", 400},
+		{"/job/retry", strings.Replace(body, "{", `{"uri":"external",`, 1), 400},
+		{"/job/retry", strings.Replace(body, "scanning", "fetching_metadata", 1), 409},
+		{"/missing/retry", body, 404},
+		{"/job/retry", body, 202},
+	} {
+		w := call("POST", test.path, test.body)
+		if w.Code != test.want || w.Header().Get("Cache-Control") != "no-store" ||
+			(test.want == 202 && !strings.Contains(w.Body.String(), `"state":"scanning"`)) {
+			t.Fatalf("%s %s: %d %s", test.path, test.body, w.Code, w.Body)
+		}
 	}
 }
 

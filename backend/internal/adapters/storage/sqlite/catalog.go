@@ -1,11 +1,13 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -172,6 +174,9 @@ func (c *Catalog) ReplaceProviderTracks(
 		return fmt.Errorf("begin catalog replacement: %w", err)
 	}
 	defer tx.Rollback()
+	if err := reconcileSourceIdentities(ctx, tx, provider, sources); err != nil {
+		return err
+	}
 	previousAlbums := make(map[string]string, len(sources))
 	previousAliases := make(map[string][]string, len(sources))
 	incomingTrackIDs := make(map[string]struct{}, len(sources))
@@ -211,10 +216,6 @@ func (c *Catalog) ReplaceProviderTracks(
 	if _, err := tx.ExecContext(ctx, "DELETE FROM track_sources WHERE provider = ?", provider); err != nil {
 		return fmt.Errorf("clear provider sources: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM tracks
-		WHERE NOT EXISTS (SELECT 1 FROM track_sources WHERE track_sources.track_id = tracks.id)`); err != nil {
-		return fmt.Errorf("clear orphaned tracks: %w", err)
-	}
 	trackStatement, err := tx.PrepareContext(ctx, `INSERT INTO tracks (
 		id, title, artist, artist_id, album, album_id,
 		album_artist, album_artist_id, track_number, disc_number, year, genre, duration_ms, size_bytes,
@@ -243,8 +244,8 @@ func (c *Catalog) ReplaceProviderTracks(
 	}
 	defer trackStatement.Close()
 	sourceStatement, err := tx.PrepareContext(ctx, `INSERT INTO track_sources (
-		track_id, provider, source_key, discovered_at
-	) VALUES (?, ?, ?, ?)`)
+		track_id, provider, source_key, discovered_at, content_kind
+	) VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("prepare source insert: %w", err)
 	}
@@ -280,7 +281,7 @@ func (c *Catalog) ReplaceProviderTracks(
 			discoveredAt = source.DiscoveredAt.UTC().Format(time.RFC3339Nano)
 		}
 		if _, err := sourceStatement.ExecContext(ctx,
-			track.ID, source.Ref.Provider, source.Ref.Key, discoveredAt,
+			track.ID, source.Ref.Provider, source.Ref.Key, discoveredAt, cmp.Or(source.ContentKind, domain.ContentUnknown),
 		); err != nil {
 			return fmt.Errorf("insert source for track %q: %w", track.ID, err)
 		}
@@ -290,6 +291,10 @@ func (c *Catalog) ReplaceProviderTracks(
 		for _, aliasID := range previousAliases[track.ID] {
 			albumAliases = append(albumAliases, ports.AlbumAlias{AliasID: aliasID, TrackID: track.ID})
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tracks
+		WHERE NOT EXISTS (SELECT 1 FROM track_sources WHERE track_sources.track_id = tracks.id)`); err != nil {
+		return fmt.Errorf("clear orphaned tracks: %w", err)
 	}
 	for _, alias := range albumAliases {
 		if alias.AliasID == "" || alias.TrackID == "" {
@@ -326,6 +331,31 @@ func (c *Catalog) Track(ctx context.Context, id string) (domain.Track, error) {
 		return domain.Track{}, fmt.Errorf("query track: %w", err)
 	}
 	return track, nil
+}
+
+// HasSourceKeys uses the unique (provider, source_key) index. Bound the
+// parameter count for large collections on both SQLite and PostgreSQL.
+func (c *Catalog) HasSourceKeys(ctx context.Context, provider string, keys []string) (bool, error) {
+	for batch := range slices.Chunk(keys, 500) {
+		seen := make(map[string]bool, len(batch))
+		args := make([]any, 1, len(batch)+1)
+		args[0] = provider
+		for _, key := range batch {
+			if !seen[key] {
+				seen[key] = true
+				args = append(args, key)
+			}
+		}
+		query := `SELECT COUNT(*) FROM track_sources WHERE provider = ? AND source_key IN (?` + strings.Repeat(",?", len(seen)-1) + ")"
+		var count int
+		if err := c.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+			return false, fmt.Errorf("check catalog source keys: %w", err)
+		}
+		if count != len(seen) {
+			return false, nil
+		}
+	}
+	return len(keys) > 0, nil
 }
 
 func (c *Catalog) Sources(ctx context.Context, trackID string) ([]domain.SourceRef, error) {
@@ -428,9 +458,14 @@ func (c *Catalog) Artist(ctx context.Context, id string) (domain.Artist, error) 
 	return artist, nil
 }
 
+// A shared track remains eligible if any source is music or unclassified.
+// Direct catalog lookups still expose every chapter.
+const musicSource = `EXISTS (SELECT 1 FROM track_sources
+	WHERE track_sources.track_id = tracks.id AND content_kind <> 'audiobook')`
+
 func (c *Catalog) Genres(ctx context.Context) ([]domain.Genre, error) {
 	rows, err := c.db.QueryContext(ctx, `SELECT MIN(genre), COUNT(*), COUNT(DISTINCT album_id)
-		FROM tracks WHERE genre <> '' GROUP BY LOWER(genre)
+		FROM tracks WHERE genre <> '' AND `+musicSource+` GROUP BY LOWER(genre)
 		ORDER BY LOWER(MIN(genre))`)
 	if err != nil {
 		return nil, fmt.Errorf("query genres: %w", err)
@@ -515,15 +550,18 @@ func (c *Catalog) Albums(ctx context.Context, query ports.AlbumListQuery) ([]dom
 	}
 	conditions := []string{}
 	arguments := []any{}
+	if query.Order == ports.AlbumOrderRandom && query.Genre == "" {
+		conditions = append(conditions, `EXISTS (SELECT 1 FROM tracks WHERE tracks.album_id = albums.album_id AND `+musicSource+`)`)
+	}
 	if query.FromYear != 0 || query.ToYear != 0 {
 		lower, upper := min(query.FromYear, query.ToYear), max(query.FromYear, query.ToYear)
 		conditions = append(conditions, "album_year BETWEEN ? AND ?")
 		arguments = append(arguments, lower, upper)
 	}
 	if query.Genre != "" {
-		conditions = append(conditions, `EXISTS (SELECT 1 FROM tracks genre_tracks
-			WHERE genre_tracks.album_id = albums.album_id
-			AND LOWER(genre_tracks.genre) = LOWER(?))`)
+		conditions = append(conditions, `EXISTS (SELECT 1 FROM tracks
+			WHERE tracks.album_id = albums.album_id
+			AND LOWER(tracks.genre) = LOWER(?) AND `+musicSource+`)`)
 		arguments = append(arguments, query.Genre)
 	}
 	where := ""
@@ -641,7 +679,7 @@ func (c *Catalog) TracksByGenre(
 	offset, limit int,
 ) ([]domain.Track, error) {
 	rows, err := c.db.QueryContext(ctx, "SELECT "+trackColumns+` FROM tracks
-		WHERE LOWER(genre) = LOWER(?)
+		WHERE LOWER(genre) = LOWER(?) AND `+musicSource+`
 		ORDER BY LOWER(album), disc_number, track_number, LOWER(title)
 		LIMIT ? OFFSET ?`, genre, limit, offset)
 	if err != nil {
@@ -652,7 +690,7 @@ func (c *Catalog) TracksByGenre(
 }
 
 func (c *Catalog) RandomTracks(ctx context.Context, query ports.RandomTracksQuery) ([]domain.Track, error) {
-	conditions := []string{}
+	conditions := []string{musicSource}
 	arguments := []any{}
 	if query.Genre != "" {
 		conditions = append(conditions, "LOWER(genre) = LOWER(?)")
@@ -666,10 +704,7 @@ func (c *Catalog) RandomTracks(ctx context.Context, query ports.RandomTracksQuer
 		conditions = append(conditions, "year <= ?")
 		arguments = append(arguments, query.ToYear)
 	}
-	where := ""
-	if len(conditions) > 0 {
-		where = " WHERE " + strings.Join(conditions, " AND ")
-	}
+	where := " WHERE " + strings.Join(conditions, " AND ")
 	arguments = append(arguments, query.Limit)
 	rows, err := c.db.QueryContext(ctx, "SELECT "+trackColumns+" FROM tracks"+where+
 		" ORDER BY RANDOM() LIMIT ?", arguments...)

@@ -31,7 +31,7 @@ func (m *AuditMiddleware) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		requestID := strings.TrimSpace(request.Header.Get("X-Request-ID"))
-		if requestID == "" || len(requestID) > 128 {
+		if discoveryRoute(request) != "" || requestID == "" || len(requestID) > 128 {
 			requestID = randomRequestID()
 		}
 		writer.Header().Set("X-Request-ID", requestID)
@@ -49,15 +49,22 @@ func (m *AuditMiddleware) Wrap(next http.Handler) http.Handler {
 		if host, _, err := net.SplitHostPort(remote); err == nil {
 			remote = host
 		}
+		path := request.URL.Path
+		if route := discoveryRoute(request); route != "" {
+			path = route
+			if status == http.StatusUnauthorized || status == http.StatusTooManyRequests {
+				actor = "anonymous"
+			}
+		}
 		entry := domain.AuditEntry{
 			OccurredAt: m.now().UTC(), RequestID: requestID, Actor: actor,
-			RemoteAddress: remote, Method: request.Method, Path: request.URL.Path, Status: status,
+			RemoteAddress: remote, Method: request.Method, Path: path, Status: status,
 		}
 		if err := m.store.AppendAuditEntry(context.WithoutCancel(request.Context()), entry); err != nil {
 			m.logger.Error("record administrative audit entry", "error", err, "request_id", requestID)
 		}
 		m.logger.Info("administrative request", "request_id", requestID, "actor", actor,
-			"remote", remote, "method", request.Method, "path", request.URL.Path, "status", status)
+			"remote", remote, "method", request.Method, "path", path, "status", status)
 	})
 }
 

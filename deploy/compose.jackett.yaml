@@ -1,0 +1,26 @@
+services:
+  peerphonic:
+    environment:
+      PEERPHONIC_JACKETT_ENABLED: "true"
+      PEERPHONIC_JACKETT_URL: "http://127.0.0.1:9117"
+      PEERPHONIC_JACKETT_API_KEY_FILE: /run/secrets/jackett-api-key
+      PEERPHONIC_JACKETT_TIMEOUT_SECONDS: "${PEERPHONIC_JACKETT_TIMEOUT_SECONDS:-15}"
+    secrets:
+      - jackett-api-key
+  jackett:
+    image: "${JACKETT_IMAGE:-lscr.io/linuxserver/jackett:v0.25.360-ls82}"
+    network_mode: service:peerphonic
+    user: "65532:65532"
+    entrypoint: ["/bin/sh", "/start-jackett.sh"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - "${JACKETT_CONFIG_DIR:?set JACKETT_CONFIG_DIR}:/config"
+      - "./helm/peerphonic/files/start-jackett.sh:/start-jackett.sh:ro"
+    secrets:
+      - jackett-api-key
+    restart: unless-stopped
+
+secrets:
+  jackett-api-key:
+    file: "${JACKETT_API_KEY_FILE:?set JACKETT_API_KEY_FILE}"

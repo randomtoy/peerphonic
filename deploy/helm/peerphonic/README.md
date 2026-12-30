@@ -1,7 +1,7 @@
 # Peerphonic Helm chart
 
 The chart installs Peerphonic, PostgreSQL, persistent storage, and optional
-frontends and slskd. The dashboard (`web.enabled`) and listener player
+frontends, Jackett and slskd. The dashboard (`web.enabled`) and listener player
 (`player.enabled`) run in separate Deployments.
 
 Enable the [listener player](../../../docs/installation/kubernetes.md#listener-player)

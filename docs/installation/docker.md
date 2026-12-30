@@ -33,6 +33,55 @@ The services are available at:
 Set `PEERPHONIC_WEB_PORT` or `PEERPHONIC_TORRENT_PORT` before startup to change
 the published dashboard or torrent port.
 
+## Optional Jackett sidecar
+
+With the standard Compose file, add external Jackett or Prowlarr servers in
+[Settings → Torrent discovery](../user-guide.md#set-up-torrent-discovery).
+Use a Torznab URL reachable from the backend container. Loopback refers to
+the container itself. Enter each API key separately over HTTPS. Peerphonic
+encrypts external keys in the database. The bootstrap secret below is only
+for the optional sidecar.
+
+To run a private Jackett alongside Peerphonic, add the override below.
+The containers share a network namespace. Jackett listens only on loopback
+and has its own persistent configuration directory.
+
+Set `JACKETT_CONFIG_DIR` to a directory writable by UID 65532 and
+`JACKETT_API_KEY_FILE` to a file readable by that UID. Keep both outside the
+repository. On a new Linux installation, prepare them once with the following
+commands. Reuse the same key and directory on subsequent starts.
+
+```bash
+export JACKETT_CONFIG_DIR=/srv/peerphonic/jackett
+export JACKETT_API_KEY_FILE=/srv/peerphonic/jackett-key
+sudo install -d -m 700 -o 65532 -g 65532 "$JACKETT_CONFIG_DIR"
+if ! sudo test -e "$JACKETT_API_KEY_FILE"; then
+  openssl rand -hex 16 | sudo install -m 400 -o 65532 -g 65532 /dev/stdin "$JACKETT_API_KEY_FILE"
+fi
+```
+
+Include both files for subsequent Compose operations.
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.jackett.yaml up --build -d
+```
+
+The key bootstraps the initial Jackett configuration. Changing only the mounted
+file later leaves Jackett using its saved key. Keep the two in sync. Back up
+the Jackett directory separately because it may contain tracker credentials.
+
+Use **Settings → Torrent discovery → Configure RuTracker** to sign in and
+**Check** to verify the connection. For failures see
+[discovery diagnostics](../operations.md#torrent-discovery-diagnostics).
+
+To disable Jackett, stop the combined stack and start the standard stack.
+This briefly interrupts playback and keeps both data directories.
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.jackett.yaml down
+docker compose -f deploy/compose.yaml up -d
+```
+
 ## Storage
 
 Compose mounts the host music directory read-only at `/music`. Mutable data is
@@ -41,7 +90,7 @@ kept under `deploy/data/`:
 ```text
 deploy/data/
 ├── peerphonic.db
-├── peerphonic.auth.key
+├── peerphonic.db.auth.key
 ├── cache/
 └── torrents/
 ```

@@ -48,6 +48,29 @@
         }
       }
     },
+    "jackett": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "apiKey": { "type": "string" },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "persistence": {
+          "type": "object",
+          "properties": {
+            "existingClaim": { "type": "string" },
+            "storageClass": { "type": "string" },
+            "size": { "type": "string", "minLength": 1 }
+          }
+        },
+        "image": {
+          "type": "object",
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "player": {
       "type": "object",
       "required": ["enabled", "image", "replicaCount", "service", "ingress"],
@@ -128,6 +151,12 @@
       "type": "object",
       "properties": {
         "existingSecret": { "type": "string" },
+        "keys": {
+          "type": "object",
+          "properties": {
+            "jackettApiKey": { "type": "string", "pattern": "^[a-zA-Z0-9._-]+$" }
+          }
+        },
         "adminUsername": { "type": "string" },
         "adminPassword": { "type": "string" }
       }

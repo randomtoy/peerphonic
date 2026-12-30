@@ -139,11 +139,14 @@ type PlayQueue struct {
 }
 
 type TrackSource struct {
-	Track        Track
-	Ref          SourceRef
-	DisplayPath  string
-	Availability SourceAvailability
-	DiscoveredAt time.Time
+	ContentKind ContentKind
+	// PreviousTrackID identifies a superseded provisional identity for this same source.
+	PreviousTrackID string `json:"-"`
+	Track           Track
+	Ref             SourceRef
+	DisplayPath     string
+	Availability    SourceAvailability
+	DiscoveredAt    time.Time
 }
 
 // SourceCollection is a provider-neutral group of tracks discovered next to

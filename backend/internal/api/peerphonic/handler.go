@@ -66,13 +66,14 @@ type trackDownloadsResponse struct {
 }
 
 type managedSourceResponse struct {
-	Provider string `json:"provider"`
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Tracks   int    `json:"tracks"`
-	Attached bool   `json:"attached"`
-	Paused   bool   `json:"paused"`
-	Pinned   bool   `json:"pinned"`
+	ContentKind domain.ContentKind `json:"contentKind,omitempty"`
+	Provider    string             `json:"provider"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Tracks      int                `json:"tracks"`
+	Attached    bool               `json:"attached"`
+	Paused      bool               `json:"paused"`
+	Pinned      bool               `json:"pinned"`
 }
 
 type managedSourcesResponse struct {
@@ -80,11 +81,13 @@ type managedSourcesResponse struct {
 }
 
 type sourceImportResponse struct {
+	RetryFrom domain.SourceImportState `json:"retryFrom,omitempty"`
 	ID        string                   `json:"id"`
 	Provider  string                   `json:"provider"`
 	Name      string                   `json:"name,omitempty"`
 	SourceID  string                   `json:"sourceId,omitempty"`
 	Tracks    int                      `json:"tracks"`
+	Warnings  int                      `json:"warnings,omitempty"`
 	State     domain.SourceImportState `json:"state"`
 	Error     string                   `json:"error,omitempty"`
 	CreatedAt string                   `json:"createdAt"`
@@ -258,7 +261,7 @@ type cachePrefetchRequest struct {
 func NewHandler(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -278,7 +281,7 @@ func NewHandler(
 func NewHandlerWithAuthenticator(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -302,7 +305,7 @@ func NewHandlerWithAuthenticator(
 func NewHandlerWithAuthenticatorAndCatalog(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -328,7 +331,7 @@ func NewHandlerWithAuthenticatorAndCatalog(
 func newHandler(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -348,7 +351,7 @@ func newHandler(
 func newHandlerWithCatalog(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -735,11 +738,24 @@ func newHandlerWithCatalog(
 	}
 	if torrentImporter != nil {
 		mux.HandleFunc("POST /api/v1/torrents", func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Cache-Control", "no-store")
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
 				return
 			}
-			request.Body = http.MaxBytesReader(writer, request.Body, 16<<20)
-			result, err := torrentImporter.Import(request.Context(), request.Body)
+			request.Body = http.MaxBytesReader(writer, request.Body, ports.MaxTorrentMetadataBytes)
+			result, err := torrentImporter.Import(request.Context(), request.Body, "")
+			if errors.Is(err, ports.ErrImportRegistration) {
+				http.Error(writer, ports.ErrImportRegistration.Error(), http.StatusInternalServerError)
+				return
+			}
+			if errors.Is(err, ports.ErrNoAudioFiles) {
+				http.Error(writer, ports.ErrNoAudioFiles.Error(), http.StatusUnprocessableEntity)
+				return
+			}
+			if errors.Is(err, ports.ErrSourceBusy) {
+				http.Error(writer, "another import for this source is in progress", http.StatusConflict)
+				return
+			}
 			if errors.Is(err, scanner.ErrScanInProgress) {
 				http.Error(writer, "library scan is already in progress", http.StatusConflict)
 				return
@@ -749,16 +765,23 @@ func newHandlerWithCatalog(
 				return
 			}
 			writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-			writer.WriteHeader(http.StatusCreated)
+			status := http.StatusCreated
+			if result.JobID != "" {
+				status = http.StatusAccepted
+			}
+			writer.WriteHeader(status)
 			_ = json.NewEncoder(writer).Encode(struct {
-				ID     string `json:"id"`
-				Name   string `json:"name"`
-				Tracks int    `json:"tracks"`
-			}{ID: result.SourceID, Name: result.Name, Tracks: result.Tracks})
+				ID       string `json:"id"`
+				Name     string `json:"name"`
+				Tracks   int    `json:"tracks"`
+				Warnings int    `json:"warnings,omitempty"`
+				JobID    string `json:"jobId,omitempty"`
+			}{ID: result.SourceID, Name: result.Name, Tracks: result.Tracks, Warnings: result.Warnings, JobID: result.JobID})
 		})
 	}
 	if uriImporter != nil {
 		mux.HandleFunc("POST /api/v1/torrents/magnet", func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Cache-Control", "no-store")
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
 				return
 			}
@@ -776,7 +799,11 @@ func newHandlerWithCatalog(
 				http.Error(writer, "invalid magnet request", http.StatusBadRequest)
 				return
 			}
-			item, err := uriImporter.ImportURI(request.Context(), payload.Magnet)
+			item, err := uriImporter.ImportURI(request.Context(), payload.Magnet, nil)
+			if errors.Is(err, ports.ErrImportRegistration) {
+				http.Error(writer, ports.ErrImportRegistration.Error(), http.StatusInternalServerError)
+				return
+			}
 			if err != nil {
 				http.Error(writer, "invalid magnet URI", http.StatusBadRequest)
 				return
@@ -785,7 +812,38 @@ func newHandlerWithCatalog(
 			writer.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(writer).Encode(newSourceImportResponse(item))
 		})
+		mux.HandleFunc("POST /api/v1/imports/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if _, ok := requirePermission(w, r, authenticator, domain.PermissionSourcesManage); !ok {
+				return
+			}
+			var input struct {
+				UpdatedAt time.Time                `json:"updatedAt"`
+				RetryFrom domain.SourceImportState `json:"retryFrom"`
+			}
+			if !decodeJSONRequest(w, r, 1024, &input) {
+				return
+			}
+			if r.URL.RawQuery != "" || input.UpdatedAt.IsZero() || (input.RetryFrom != domain.SourceImportStateScanning && input.RetryFrom != domain.SourceImportStateFetching) {
+				http.Error(w, "expected updatedAt and retryFrom from a failed import", http.StatusBadRequest)
+				return
+			}
+			job, err := uriImporter.RetrySourceImport(r.Context(), r.PathValue("id"), input.UpdatedAt, input.RetryFrom)
+			switch {
+			case errors.Is(err, ports.ErrNotFound):
+				http.Error(w, "import not found", http.StatusNotFound)
+			case errors.Is(err, ports.ErrImportChanged):
+				http.Error(w, ports.ErrImportChanged.Error(), http.StatusConflict)
+			case errors.Is(err, ports.ErrMetadataMismatch):
+				http.Error(w, "saved metadata is missing or changed, preview the offer or submit the source again", http.StatusConflict)
+			case err != nil:
+				http.Error(w, "could not retry import", http.StatusInternalServerError)
+			default:
+				writeJSON(w, http.StatusAccepted, newSourceImportResponse(job))
+			}
+		})
 		mux.HandleFunc("GET /api/v1/imports", func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Cache-Control", "no-store")
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
 				return
 			}
@@ -804,6 +862,7 @@ func newHandlerWithCatalog(
 	}
 	if sources != nil {
 		mux.HandleFunc("GET /api/v1/torrents", func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Cache-Control", "no-store")
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
 				return
 			}
@@ -815,7 +874,8 @@ func newHandlerWithCatalog(
 			response := managedSourcesResponse{Sources: make([]managedSourceResponse, 0, len(items))}
 			for _, item := range items {
 				response.Sources = append(response.Sources, managedSourceResponse{
-					Provider: item.Provider, ID: item.ID, Name: item.Name, Tracks: item.Tracks,
+					ContentKind: item.ContentKind,
+					Provider:    item.Provider, ID: item.ID, Name: item.Name, Tracks: item.Tracks,
 					Attached: item.Attached, Paused: item.Paused, Pinned: item.Pinned,
 				})
 			}
@@ -1104,8 +1164,8 @@ func writeCatalogManagementError(writer http.ResponseWriter, err error) {
 func newSourceImportResponse(item domain.SourceImport) sourceImportResponse {
 	return sourceImportResponse{
 		ID: item.ID, Provider: item.Provider, Name: item.Name, SourceID: item.SourceID,
-		Tracks: item.Tracks, State: item.State, Error: item.Error,
-		CreatedAt: item.CreatedAt.Format(time.RFC3339), UpdatedAt: item.UpdatedAt.Format(time.RFC3339),
+		Tracks: item.Tracks, Warnings: item.Warnings, State: item.State, Error: item.Error,
+		RetryFrom: item.RetryFrom, CreatedAt: item.CreatedAt.Format(time.RFC3339), UpdatedAt: item.UpdatedAt.Format(time.RFC3339Nano),
 	}
 }
 

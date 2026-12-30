@@ -23,6 +23,7 @@ const elements = {
   torrentFile: document.querySelector("#torrent-file"),
   importMessage: document.querySelector("#import-message"),
   imports: document.querySelector("#imports"),
+  importActionMessage: document.querySelector("#import-action-message"),
   importCount: document.querySelector("#import-count"),
   userForm: document.querySelector("#user-form"),
   newUsername: document.querySelector("#new-username"),
@@ -149,7 +150,7 @@ const pages = {
   settings: {
     eyebrow: "SERVER CONFIGURATION",
     title: "Settings",
-    description: "Tune network behavior without restarting Peerphonic.",
+    description: "Manage indexers and transfer limits without restarting Peerphonic.",
   },
 };
 
@@ -192,8 +193,8 @@ function api(path, options = {}) {
   });
 }
 
-function formatBytes(value = 0) {
-  const units = ["B", "KB", "MB", "GB", "TB"];
+function formatBytes(value = 0, binaryLabels = false) {
+  const units = binaryLabels ? ["B", "KiB", "MiB", "GiB", "TiB"] : ["B", "KB", "MB", "GB", "TB"];
   let size = Number(value) || 0;
   let unit = 0;
   while (Math.abs(size) >= 1024 && unit < units.length - 1) {
@@ -216,6 +217,13 @@ function empty(message) {
 }
 
 function showDashboard(visible) {
+  if (!visible) {
+    showDiscoverySettings(false);
+    elements.importActionMessage.textContent = "";
+    clearDiscovery();
+    discovery.form.reset();
+    discovery.scopeLoaded = discovery.scopeChanged = false;
+  }
   elements.loginPanel.hidden = visible;
   elements.dashboard.hidden = !visible;
   elements.logout.hidden = !visible;
@@ -228,6 +236,8 @@ function activatePage(requestedPage) {
   const page = availablePages.includes(requestedPage) ? requestedPage : "overview";
   const metadata = pages[page];
   state.activePage = page;
+  showDiscoverySettings(page === "settings");
+  if (page === "sources") loadDiscoveryScope();
   sessionStorage.setItem("peerphonic.activePage", page);
   elements.navItems.forEach((item) => {
     if (item.dataset.page === page) item.setAttribute("aria-current", "page");
@@ -302,33 +312,110 @@ function renderUsers(items, session) {
   }).join("");
 }
 
+const scanPendingMessage = "Metadata saved. The library scan will run automatically. See Recent imports for progress.";
+
+function scanWarnings(count) {
+  return count ? `${count} scan warning${count === 1 ? "" : "s"}` : "";
+}
+
 function renderImports(items) {
   elements.importCount.textContent = `${items.length} total`;
   elements.imports.replaceChildren();
   if (!items.length) {
-    elements.imports.append(empty("No magnet imports yet."));
+    elements.imports.append(empty("No imports yet."));
     return;
   }
   elements.imports.innerHTML = items.map((item) => {
     const labels = {
       fetching_metadata: "Fetching metadata",
-      scanning: "Scanning library",
-      ready: "Ready",
+      scanning: "Scan pending",
+      ready: "In catalog",
       failed: "Failed",
     };
     return `<article class="source-row">
       <div class="source-copy">
         <h3>${escapeHTML(item.name || item.sourceId || item.id)}</h3>
         <p class="source-meta">
-          <span>${escapeHTML(labels[item.state] || item.state)}</span>
-          ${item.tracks ? `<span>${item.tracks} tracks</span>` : ""}
+          ${item.tracks ? `<span>${item.tracks} track${item.tracks === 1 ? "" : "s"}</span>` : ""}
+          ${item.warnings ? `<span>${escapeHTML(scanWarnings(item.warnings))}</span>` : ""}
           <span>${escapeHTML(item.provider)}</span>
         </p>
         ${item.error ? `<p class="form-error">${escapeHTML(item.error)}</p>` : ""}
       </div>
-      <span class="status ${item.state === "failed" ? "failed" : ""}">${escapeHTML(labels[item.state] || item.state)}</span>
+      <div class="source-actions">
+        <span class="status ${item.state === "failed" ? "failed" : ""}">${escapeHTML(labels[item.state] || item.state)}</span>
+      </div>
     </article>`;
   }).join("");
+  elements.imports.querySelectorAll(".source-actions").forEach((actions, index) => {
+    const button = importAction(items[index]);
+    if (button) actions.append(button);
+  });
+}
+
+function importAction(job, selection) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = selection ? "button primary" : "button secondary";
+  const feedback = selection ? preview.feedback : elements.importActionMessage;
+  if (job.state === "ready" && job.sourceId) {
+    button.textContent = "Open source";
+    button.onclick = () => openImportedSource(job.sourceId, selection, feedback);
+  } else if (job.state === "failed" && job.retryFrom) {
+    button.textContent = job.retryFrom === "scanning" ? "Retry scan" : "Retry metadata fetch";
+    button.onclick = () => retryImport(job, selection, button, feedback);
+  } else {
+    return null;
+  }
+  return button;
+}
+
+async function openImportedSource(sourceId, selection, feedback) {
+  const find = () => Array.from(elements.sources.children).find(row => row.dataset.sourceId === sourceId);
+  const authorization = state.authorization;
+  // The job can finish just after the source list was read.
+  if (!find()) await refresh();
+  if (authorization !== state.authorization || (selection && selection !== previewSelection)) return;
+  const row = find();
+  if (!row) {
+    feedback.className = "form-message error";
+    feedback.textContent = "Source unavailable. Refresh to check whether it is still in the library.";
+    return;
+  }
+  if (selection) closePreview();
+  activatePage("sources");
+  elements.importActionMessage.textContent = "";
+  row.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "center" });
+}
+
+async function retryImport(job, selection, button, feedback) {
+  if (button.disabled) return;
+  if (job.retryFrom === "fetching_metadata" &&
+      !window.confirm("Request metadata again? Peers can see your server’s IP address.")) return;
+  const authorization = state.authorization;
+  button.disabled = true;
+  feedback.className = "form-message";
+  feedback.textContent = "Retrying import…";
+  try {
+    const item = await api(`/api/v1/imports/${encodeURIComponent(job.id)}/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ updatedAt: job.updatedAt, retryFrom: job.retryFrom }),
+    });
+    if (authorization !== state.authorization) return;
+    if (selection && selection === previewSelection) renderPreviewImport(selection, item);
+    if (!selection) feedback.textContent = "";
+    refresh();
+  } catch (error) {
+    if (authorization !== state.authorization) return;
+    refresh();
+    if (selection && selection !== previewSelection) return;
+    button.disabled = false;
+    feedback.className = "form-message error";
+    feedback.textContent = error.message;
+    if (selection && error.status === 409) preview.again.hidden = false;
+  }
 }
 
 function groupTrackDownloads(items) {
@@ -620,28 +707,36 @@ function renderAudit(items) {
 }
 
 function renderSources(items) {
+  const focused = elements.sources.querySelector(".source-row:focus")?.dataset.sourceId;
   elements.sourceCount.textContent = `${items.length} total`;
   elements.sources.replaceChildren();
   if (!items.length) {
     elements.sources.append(empty("Upload a .torrent through the API to add a source."));
     return;
   }
-  elements.sources.innerHTML = items.map((item) => `<article class="source-row">
+  elements.sources.innerHTML = items.map((item) => `<article class="source-row" tabindex="-1">
     <div class="source-copy">
       <h3>${escapeHTML(item.name || item.id)}</h3>
       <p class="source-meta">
-        <span>${item.tracks || 0} tracks</span>
+        ${item.contentKind === "audiobook" ? "<span>Audiobook</span>" : item.contentKind === "music" ? "<span>Music</span>" : ""}
+        <span>${item.tracks || 0} track${item.tracks === 1 ? "" : "s"}</span>
         <span>${item.attached ? "Attached" : "Idle"}</span>
         ${item.paused ? '<span class="tag">Paused</span>' : ""}
         ${item.pinned ? '<span class="tag pinned">Pinned</span>' : ""}
       </p>
     </div>
     <div class="source-actions">
-      <button class="button secondary" data-action="${item.paused ? "resume" : "pause"}" data-id="${escapeHTML(item.id)}">${item.paused ? "Resume" : "Pause"}</button>
-      <button class="button secondary" data-action="${item.pinned ? "unpin" : "pin"}" data-id="${escapeHTML(item.id)}">${item.pinned ? "Unpin" : "Pin cache"}</button>
-      <button class="button danger" data-action="remove" data-id="${escapeHTML(item.id)}" data-name="${escapeHTML(item.name)}">Remove</button>
+      <button class="button secondary" data-action="${item.paused ? "resume" : "pause"}">${item.paused ? "Resume" : "Pause"}</button>
+      <button class="button secondary" data-action="${item.pinned ? "unpin" : "pin"}">${item.pinned ? "Unpin" : "Pin cache"}</button>
+      <button class="button danger" data-action="remove">Remove</button>
     </div>
   </article>`).join("");
+  Array.from(elements.sources.children).forEach((row, index) => {
+    const { id, name } = items[index];
+    row.dataset.sourceId = id;
+    row.querySelector("[data-action=remove]").dataset.name = name || id;
+    if (id === focused) row.focus({ preventScroll: true });
+  });
 }
 
 function renderLibraryScan(status) {
@@ -815,15 +910,708 @@ function renderSoulseekAlbumPreview(article, album, sourceId) {
     </ol>`;
 }
 
+const discovery = {
+  form: document.querySelector("#discovery-form"),
+  scopeLoaded: false,
+  scopeChanged: false,
+  controls: document.querySelector("#discovery-controls"),
+  sort: document.querySelector("#discovery-sort"),
+  order: document.querySelector("#discovery-order"),
+  filters: document.querySelector("#discovery-filters"),
+  filterCount: document.querySelector("#discovery-filter-count"),
+  query: document.querySelector("#discovery-query"),
+  scope: document.querySelector("#discovery-scope"),
+  cancel: document.querySelector("#discovery-cancel"),
+  count: document.querySelector("#discovery-count"),
+  message: document.querySelector("#discovery-message"),
+  sources: document.querySelector("#discovery-sources"),
+  results: document.querySelector("#discovery-results"),
+  pages: document.querySelector("#discovery-pages"),
+  prev: document.querySelector("#discovery-prev"),
+  next: document.querySelector("#discovery-next"),
+  more: document.querySelector("#discovery-more"),
+  range: document.querySelector("#discovery-range"),
+};
+const discoveryEndpoint = "/api/v1/discovery/searches";
+const discoveryPageSize = 50;
+let activeDiscovery = null;
+
+const showDiscoverySettings = createDiscoverySettings({
+  api,
+  defaultsEditor: editDiscoveryDefaults,
+  onSaved(filters) {
+    // Previews are bound to the settings version used to start a search.
+    if (activeDiscovery) {
+      clearDiscovery();
+      discovery.message.textContent = "Settings changed. Search again to use the new settings.";
+    }
+    discovery.scope.value = filters.scope || "music";
+    discovery.scopeLoaded = true;
+    discovery.scopeChanged = false;
+    discovery.scopeRequest = null;
+  },
+});
+
+document.querySelector("#manage-indexers").onclick = () => {
+  activatePage("settings");
+  document.querySelector("#indexer-title").focus({ preventScroll: true });
+  document.querySelector("#indexer-settings").scrollIntoView({ block: "start" });
+};
+
+async function loadDiscoveryScope() {
+  if (discovery.scopeLoaded) return;
+  discovery.scopeLoaded = true;
+  const request = discovery.scopeRequest = api("/api/v1/settings/discovery");
+  try {
+    const { filters } = await request;
+    if (request === discovery.scopeRequest && discovery.scopeLoaded && !activeDiscovery && !discovery.scopeChanged && filters?.scope) {
+      discovery.scope.value = filters.scope;
+    }
+  } catch {
+    // The scope selector remains usable if defaults are unavailable.
+  }
+}
+
+function clearDiscovery() {
+  closePreview();
+  const previous = activeDiscovery;
+  activeDiscovery = null;
+  if (previous) {
+    window.clearTimeout(previous.timer);
+    if (previous.running && previous.path) {
+      api(previous.path, { method: "DELETE" }).catch(() => {});
+    }
+  }
+  discovery.message.className = "form-message";
+  discovery.message.textContent = "";
+  discovery.count.textContent = "No search";
+  discovery.sources.replaceChildren();
+  discovery.results.replaceChildren();
+  discovery.controls.hidden = discovery.cancel.hidden = discovery.pages.hidden = true;
+  discovery.filters.reset();
+  discovery.filters.elements.indexer.length = 1;
+  discovery.sort.value = "relevance";
+  discovery.order.value = "desc";
+}
+
+function setDiscoveryDefaults(defaults, fields = discovery.filters.elements) {
+  fields.formats.value = (defaults.formats || []).join(", ");
+  fields.collectionKind.value = defaults.collectionKind || "";
+  fields.freeleechOnly.checked = Boolean(defaults.freeleechOnly);
+  for (const key of ["minSeeders", "fromYear", "toYear"]) fields[key].value = defaults[key] || "";
+  for (const key of ["minSizeBytes", "maxSizeBytes"]) fields[key].value = defaults[key] ? defaults[key] / mebibyte : "";
+}
+
+function discoveryFilters(form = discovery.filters) {
+  const params = new URLSearchParams();
+  for (const [key, raw] of new FormData(form)) {
+    const value = raw.trim();
+    if (!value) continue;
+    if (key === "indexer") {
+      const [connection, indexer] = JSON.parse(value);
+      params.set("connectionId", connection);
+      params.set("indexerId", indexer);
+    } else if (key === "formats") {
+      value.split(",").map((item) => item.trim()).filter(Boolean).forEach((format) => params.append("format", format));
+    } else if (key === "minSizeBytes" || key === "maxSizeBytes") {
+      params.set(key, Math.round(Number(value) * mebibyte));
+    } else {
+      params.set(key, value);
+    }
+  }
+  return params;
+}
+
+function editDiscoveryDefaults(container, defaults) {
+  const grid = document.createElement("div");
+  grid.className = "discovery-fields";
+  const scope = discovery.scope.closest("label").cloneNode(true);
+  scope.querySelector("select").removeAttribute("id");
+  scope.querySelector("select").name = "scope";
+  grid.append(scope);
+  const names = ["collectionKind", "formats", "minSizeBytes", "maxSizeBytes", "fromYear", "toYear", "minSeeders", "freeleechOnly"];
+  for (const name of names) grid.append(discovery.filters.elements[name].closest("label").cloneNode(true));
+  container.append(grid);
+  const form = container.form;
+  form.elements.scope.value = defaults.scope || "music";
+  setDiscoveryDefaults(defaults, form.elements);
+  return () => {
+    if (!validDiscoveryBounds(form.elements)) return;
+    const params = discoveryFilters(form);
+    const filters = { scope: params.get("scope"), formats: params.getAll("format"), freeleechOnly: params.has("freeleechOnly") };
+    if (params.has("collectionKind")) filters.collectionKind = params.get("collectionKind");
+    for (const key of ["minSizeBytes", "maxSizeBytes", "fromYear", "toYear", "minSeeders"]) {
+      if (params.has(key)) filters[key] = Number(params.get(key));
+    }
+    return filters;
+  };
+}
+
+function validDiscoveryBounds(fields) {
+  for (const [lower, upper] of [["fromYear", "toYear"], ["minSizeBytes", "maxSizeBytes"]]) {
+    const max = fields[upper];
+    if (max.valueAsNumber > 0 && max.valueAsNumber < fields[lower].valueAsNumber) {
+      max.setCustomValidity("The upper bound must be at least the lower bound.");
+      max.reportValidity();
+      max.setCustomValidity("");
+      return false;
+    }
+  }
+  return true;
+}
+
+function applyDiscoveryFilters() {
+  if (!validDiscoveryBounds(discovery.filters.elements)) return;
+  activeDiscovery.filters = discoveryFilters();
+  readDiscovery(activeDiscovery, 0);
+}
+
+function renderDiscovery(search, view) {
+  search.batch = view.batch;
+  search.running = view.state === "running";
+  search.expiresAt = Date.parse(view.expiresAt);
+  discovery.controls.hidden = !view.sources.length;
+  const applied = new Set(search.filters.keys());
+  applied.delete("connectionId");
+  discovery.filterCount.textContent = applied.size ? `(${applied.size} active)` : "";
+  discovery.cancel.hidden = !search.running;
+  discovery.cancel.disabled = false;
+  discovery.count.textContent = `${view.total} result${view.total === 1 ? "" : "s"}`;
+  const emptyMessage = view.sources.some((source) => source.count) ? "No results match the filters." : "No results found.";
+  const incomplete = view.sources.filter(source => ["failed", "skipped"].includes(source.state)).length;
+  let completed = view.total ? "Search complete." : emptyMessage;
+  if (incomplete && incomplete === view.sources.length && !view.total) {
+    completed = "No indexer could complete this search. Check the statuses below.";
+  } else if (incomplete) {
+    const warning = "Some indexers failed or skipped this search.";
+    completed = view.total ? "Partial results. " + warning : warning + " " + emptyMessage;
+  }
+  const messages = {
+    running: view.batch > 1 ? "Loading more results…" : "Searching…",
+    cancelled: "Search cancelled.",
+    completed,
+    failed: view.batch > 1 ? "Could not load more results." : "All indexers failed.",
+  };
+  discovery.message.classList.toggle("error", view.state === "failed");
+  discovery.message.textContent = view.sources.length ? messages[view.state] : "No active indexers. Open Manage indexers to add or enable a connection.";
+  const connections = new Map(view.sources.map((source) => [source.connectionId, source.connectionName]));
+  discovery.sources.replaceChildren(...view.sources.map((source) => {
+    const item = document.createElement("li");
+    item.className = source.state === "failed" ? "pill failed" : "pill";
+    const name = [source.connectionName, source.indexerId].filter(Boolean).join(" / ");
+    if (source.indexerId) {
+      const key = JSON.stringify([source.connectionId, source.indexerId]);
+      if (!search.indexers.has(key)) {
+        discovery.filters.elements.indexer.add(new Option(name, key));
+        search.indexers.add(key);
+      }
+    }
+    const detail = source.failure ? source.failure.replaceAll("_", " ") : source.state;
+    item.textContent = `${name} · ${detail}${source.state === "completed" ? " · " + source.count : ""}`;
+    return item;
+  }));
+  const kinds = { music: "Music", audiobook: "Audiobook", unknown: "Unknown" };
+  const focused = discovery.results.querySelector("summary:focus")?.parentElement.dataset.id;
+  discovery.results.innerHTML = view.results.map((result) => {
+    const offers = result.offers.map((offer) => {
+      const size = offer.sizeBytes == null ? "" : formatBytes(offer.sizeBytes, true);
+      const label = offer.indexerName || [connections.get(offer.connectionId), offer.indexerId].filter(Boolean).join(" / ");
+      const seeders = offer.seeders == null ? "" : `${offer.seeders} seeder${offer.seeders === 1 ? "" : "s"}`;
+      const date = offer.publishedAt ? new Date(offer.publishedAt).toLocaleDateString() : "";
+      const facts = [offer.format?.toUpperCase(), size, seeders, offer.freeleech && "Freeleech", date].filter(Boolean);
+      return { id: offer.offerId, label, title: offer.title, facts: facts.join(" · ") };
+    });
+    const collection = result.collectionKind === "unknown" ? "" : result.collectionKind.replaceAll("_", " ");
+    const summary = offers.length === 1 ? [offers[0].label, offers[0].facts] : [`${offers.length} offers`];
+    const details = [collection, result.artist || result.author, result.series, result.year, ...summary].filter(Boolean);
+    const id = encodeURIComponent(result.id);
+    return `<details class="source-row discovery-result" name="discovery-selection" data-id="${id}" ${search.selected === result.id ? "open" : ""}>
+      <summary><span class="status">${kinds[result.contentKind] || "Unknown"}</span> <strong>${escapeHTML(result.title)}</strong>
+        <span class="source-meta">${details.map((detail) => `<span>${escapeHTML(detail)}</span>`).join("")}</span>
+      </summary>
+      <ul class="discovery-offers">${offers.map((offer) => `<li><strong>${escapeHTML(offer.label)}</strong> · <span class="offer-title">${escapeHTML(offer.title)}</span>
+        <span class="source-meta">${escapeHTML(offer.facts)}</span>
+        <button type="button" class="button secondary" data-preview="${encodeURIComponent(offer.id)}">Preview</button></li>`).join("")}</ul>
+    </details>`;
+  }).join("");
+  if (focused) {
+    const card = Array.from(discovery.results.children).find((item) => item.dataset.id === focused);
+    card?.querySelector("summary").focus({ preventScroll: true });
+  }
+  const multiplePages = view.total > discoveryPageSize;
+  discovery.more.hidden = search.running || !view.sources.some((source) => source.hasMore);
+  discovery.more.disabled = false;
+  discovery.pages.hidden = !multiplePages && discovery.more.hidden;
+  discovery.prev.hidden = discovery.next.hidden = discovery.range.hidden = !multiplePages;
+  discovery.range.textContent = `${view.offset + 1}–${view.offset + view.results.length} of ${view.total}`;
+  discovery.prev.disabled = view.offset === 0;
+  discovery.next.disabled = view.offset + discoveryPageSize >= view.total;
+  if (search.running) search.timer = window.setTimeout(() => readDiscovery(search), 1000);
+}
+
+function discoveryError(search, error) {
+  if (search !== activeDiscovery) return;
+  if (search.running && Date.now() < search.expiresAt && (!error.status || error.status >= 500)) {
+    search.timer = window.setTimeout(() => readDiscovery(search), 1000);
+  }
+  if ([401, 403, 404].includes(error.status)) {
+    search.running = false;
+    clearDiscovery();
+  }
+  discovery.cancel.disabled = discovery.more.disabled = false;
+  discovery.message.className = "form-message error";
+  discovery.message.textContent = error.status === 404 ? "Search expired. Start a new search." : error.message;
+}
+
+async function readDiscovery(search, offset = search.offset, cancel = false) {
+  if (search.loadingMore) {
+    search.offset = offset;
+    return;
+  }
+  window.clearTimeout(search.timer);
+  // A page change or cancellation can overtake a poll already in flight.
+  const request = ++search.request;
+  try {
+    if (cancel) await api(search.path, { method: "DELETE" });
+    if (search !== activeDiscovery || request !== search.request) return;
+    const params = new URLSearchParams(search.filters);
+    if (!params.size) params.set("defaults", "false");
+    params.set("sort", discovery.sort.value);
+    params.set("order", discovery.order.value);
+    const anchor = search.selected;
+    if (anchor) params.set("anchorId", anchor);
+    params.set("offset", offset);
+    params.set("limit", discoveryPageSize);
+    const view = await api(`${search.path}?${params}`);
+    if (search !== activeDiscovery || request !== search.request) return;
+    if (search.selected !== anchor) return readDiscovery(search, offset);
+    if (view.total && !view.results.length && offset >= view.total) {
+      return readDiscovery(search, Math.floor((view.total - 1) / discoveryPageSize) * discoveryPageSize);
+    }
+    search.offset = view.offset;
+    renderDiscovery(search, view);
+  } catch (error) {
+    if (request === search.request) discoveryError(search, error);
+  }
+}
+
+async function loadMoreDiscovery(search) {
+  if (search.running || search.loadingMore) return;
+  const authorization = state.authorization;
+  search.loadingMore = true;
+  discovery.more.disabled = true;
+  discovery.message.textContent = "Loading more results…";
+  // Discard any outstanding page read. Keep the current cards until the
+  // next GET returns the complete, filtered snapshot.
+  search.request++;
+  try {
+    await api(`${search.path}/more`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ batch: search.batch }),
+    });
+    search.running = true;
+    if (search !== activeDiscovery) {
+      if (state.authorization === authorization) await api(search.path, { method: "DELETE" });
+      return;
+    }
+  } catch (error) {
+    // Another client may already have advanced this session.
+    if (error.status !== 409) {
+      discoveryError(search, error);
+      return;
+    }
+  } finally {
+    search.loadingMore = false;
+  }
+  if (search === activeDiscovery) readDiscovery(search);
+}
+
+async function startDiscovery() {
+  const text = discovery.query.value.trim();
+  if (!text) {
+    if (activeDiscovery) discovery.scope.value = activeDiscovery.scope;
+    discovery.message.textContent = "Enter search terms.";
+    return;
+  }
+  if (activeDiscovery?.selected && !window.confirm("Start a new search and close the selected result?")) {
+    discovery.scope.value = activeDiscovery.scope;
+    return;
+  }
+  clearDiscovery();
+  const search = { scope: discovery.scope.value, offset: 0, request: 0, running: true, indexers: new Set() };
+  activeDiscovery = search;
+  discovery.message.textContent = "Starting search…";
+  const authorization = state.authorization;
+  try {
+    const view = await api(discoveryEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, scope: search.scope }),
+    });
+    search.path = `${discoveryEndpoint}/${encodeURIComponent(view.searchId)}`;
+    if (search !== activeDiscovery) {
+      if (view.state === "running" && state.authorization === authorization) {
+        await api(search.path, { method: "DELETE" });
+      }
+      return;
+    }
+    setDiscoveryDefaults(view.defaults || {});
+    search.filters = discoveryFilters();
+    renderDiscovery(search, view);
+  } catch (error) {
+    discoveryError(search, error);
+  }
+}
+
+discovery.form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  startDiscovery();
+});
+discovery.filters.addEventListener("submit", (event) => {
+  event.preventDefault();
+  applyDiscoveryFilters();
+});
+document.querySelector("#discovery-clear").addEventListener("click", () => {
+  discovery.filters.reset();
+  applyDiscoveryFilters();
+});
+discovery.sort.addEventListener("change", () => {
+  discovery.order.value = discovery.sort.value === "title" ? "asc" : "desc";
+  readDiscovery(activeDiscovery, 0);
+});
+discovery.order.addEventListener("change", () => readDiscovery(activeDiscovery, 0));
+discovery.scope.addEventListener("change", () => {
+  discovery.scopeChanged = true;
+  if (activeDiscovery) startDiscovery();
+});
+discovery.cancel.addEventListener("click", () => {
+  discovery.cancel.disabled = true;
+  discovery.prev.disabled = discovery.next.disabled = true;
+  readDiscovery(activeDiscovery, activeDiscovery.offset, true);
+});
+const preview = {
+  dialog: document.querySelector("#discovery-preview"),
+  title: document.querySelector("#preview-title"),
+  source: document.querySelector("#preview-source"),
+  status: document.querySelector("#preview-status"),
+  contents: document.querySelector("#preview-contents"),
+  close: document.querySelector("#preview-close"),
+  peers: document.querySelector("#preview-peers"),
+  type: document.querySelector("#preview-type"),
+  kind: document.querySelector("#preview-kind"),
+  feedback: document.querySelector("#preview-feedback"),
+  confirm: document.querySelector("#preview-confirm"),
+  importButton: document.querySelector("#preview-import"),
+  again: document.querySelector("#preview-again"),
+  actions: document.querySelector("#preview-actions"),
+};
+let previewSelection = null;
+
+function closePreview() {
+  previewSelection?.controller.abort();
+  previewSelection = null;
+  preview.dialog.close();
+  resetPreviewContents();
+}
+
+function setPreviewAction(button) {
+  preview.jobAction?.remove();
+  preview.jobAction = button;
+  if (button) preview.actions.append(button);
+}
+
+function resetPreviewContents() {
+  setPreviewAction(null);
+  preview.contents.hidden = true;
+  preview.contents.replaceChildren();
+  preview.type.hidden = preview.feedback.hidden = preview.confirm.hidden = preview.again.hidden = true;
+  preview.importButton.hidden = true;
+  preview.importButton.disabled = false;
+  preview.kind.value = "";
+  preview.kind.disabled = false;
+  preview.feedback.className = "form-message";
+}
+
+function previewDisc(disc, showMatches) {
+  const name = disc.number ? `Disc ${disc.number}` : "Tracks without a disc number";
+  return `<h5>${escapeHTML(name)} <span>${formatBytes(disc.sizeBytes, true)}</span></h5>
+    <ol class="preview-list">${disc.tracks.map((track) => `<li>
+      <span class="preview-number">${escapeHTML(track.number || "–")}</span>
+      <span>${escapeHTML(track.title)}${showMatches && track.possibleMatch ? ' <small class="preview-match">Possible match</small>' : ""}</span>
+      <span class="preview-size">${escapeHTML(track.format.toUpperCase())} · ${formatBytes(track.sizeBytes, true)}</span>
+    </li>`).join("")}</ol>`;
+}
+
+// Build long track lists only when the corresponding album is opened.
+function previewGroup(label, contents, open = false) {
+  const group = document.createElement("details");
+  group.innerHTML = `<summary>${label}</summary>`;
+  if (open) {
+    group.open = true;
+    group.insertAdjacentHTML("beforeend", contents());
+  } else {
+    group.addEventListener("toggle", () => group.insertAdjacentHTML("beforeend", contents()), { once: true });
+  }
+  return group;
+}
+
+function renderPreviewContents(data, contentKind) {
+  const { tracks, files, totalBytes, albums, skippedFiles = [], possibleMatches, matchesUnavailable } = data;
+  const matches = matchesUnavailable ? "Library comparison unavailable" :
+    `${possibleMatches} possible library match${possibleMatches === 1 ? "" : "es"}`;
+  const type = { music: "Music · ", audiobook: "Audiobook · " }[contentKind] || "";
+  preview.status.textContent = `${type}${albums.length} album${albums.length === 1 ? "" : "s"} · ${tracks} audio track${tracks === 1 ? "" : "s"} · ${files} file${files === 1 ? "" : "s"} · ${formatBytes(totalBytes, true)} · ${matches}`;
+  const groups = albums.map((album, index) => {
+    const count = matchesUnavailable ? 0 : album.discs.reduce((sum, disc) =>
+      sum + disc.tracks.filter((track) => track.possibleMatch).length, 0);
+    const label = `<strong>${escapeHTML(album.title)}</strong> · ${escapeHTML(album.artist)}
+      <span class="preview-size">${formatBytes(album.sizeBytes, true)}</span>
+      ${count ? `<small class="preview-match">${count} possible match${count === 1 ? "" : "es"}</small>` : ""}`;
+    return previewGroup(label, () => album.discs.map((disc) => previewDisc(disc, !matchesUnavailable)).join(""), index === 0);
+  });
+  if (skippedFiles.length) {
+    groups.push(previewGroup(`Skipped files (${skippedFiles.length})`, () =>
+      `<ul class="preview-list">${skippedFiles.map((file) => `<li>
+        <span>${escapeHTML(file.path)}</span>
+        <span class="preview-size">${file.reason === "artwork" ? "Artwork" : "Unsupported"} · ${formatBytes(file.sizeBytes, true)}</span>
+      </li>`).join("")}</ul>`));
+  }
+  preview.contents.replaceChildren(...groups);
+  preview.contents.hidden = false;
+  preview.contents.scrollTop = 0;
+}
+
+async function requestPreview(selection, fetchPeers) {
+  const { resultId, offerId, controller, path } = selection;
+  resetPreviewContents();
+  selection.previewId = "";
+  selection.job = null;
+  preview.close.textContent = "Cancel";
+  preview.peers.hidden = true;
+  preview.status.className = "form-message";
+  preview.status.textContent = fetchPeers ? "Waiting for peer metadata (up to 45 seconds)…" : "Reading metadata…";
+  try {
+    const receipt = await api(`${path}/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({ resultId, offerId, fetchPeers }),
+    });
+    if (selection !== previewSelection) return;
+    if (receipt.needsPeers) {
+      preview.status.classList.add("warning");
+      preview.status.textContent = "This magnet may require a peer connection. Peers can see your server’s IP address. Only metadata will be requested.";
+      preview.peers.hidden = false;
+    } else {
+      renderPreviewContents(receipt.preview, receipt.contentKind);
+      selection.previewId = receipt.previewId;
+      selection.contentKind = receipt.contentKind;
+      preview.type.hidden = receipt.contentKind !== "unknown";
+      preview.confirm.hidden = !receipt.previewId;
+      preview.confirm.disabled = !preview.type.hidden;
+    }
+  } catch (error) {
+    if (selection !== previewSelection) return;
+    preview.status.classList.add("error");
+    preview.status.textContent = error.status === 404 ? "Search expired or offer unavailable. Start a new search." : error.message;
+    if (!error.status || error.status >= 500 || error.status === 429) {
+      if (fetchPeers) preview.peers.hidden = false;
+      else preview.again.hidden = false;
+    } else if (error.status === 409) {
+      preview.again.hidden = false;
+    }
+  } finally {
+    if (selection === previewSelection) preview.close.textContent = "Close";
+  }
+}
+
+async function confirmPreview(selection) {
+  const { resultId, offerId, previewId, controller, path } = selection;
+  const contentKind = preview.type.hidden ? selection.contentKind : preview.kind.value;
+  if (!previewId || !contentKind || preview.confirm.disabled) return;
+  preview.confirm.disabled = preview.kind.disabled = true;
+  preview.close.textContent = "Cancel";
+  preview.feedback.hidden = false;
+  preview.feedback.className = "form-message";
+  preview.feedback.textContent = "Checking the reviewed metadata…";
+  try {
+    const receipt = await api(`${path}/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({ resultId, offerId, previewId, contentKind }),
+    });
+    if (selection !== previewSelection) return;
+    if (!receipt.confirmed || receipt.previewId !== previewId) throw new Error("Could not confirm this selection.");
+    preview.confirm.hidden = preview.type.hidden = true;
+    const type = receipt.contentKind === "audiobook" ? "Audiobook" : "Music";
+    preview.feedback.textContent = `${type} selection confirmed. Import adds all audio tracks to the library.`;
+    preview.importButton.hidden = false;
+  } catch (error) {
+    if (selection !== previewSelection) return;
+    preview.feedback.classList.add("error");
+    preview.feedback.textContent = error.status === 404 ? "Search expired or offer unavailable. Start a new search." : error.message;
+    if ([401, 403, 404, 409].includes(error.status)) {
+      preview.confirm.hidden = preview.type.hidden = true;
+      preview.again.hidden = error.status !== 409;
+      selection.previewId = "";
+    } else {
+      preview.confirm.disabled = preview.kind.disabled = false;
+    }
+  } finally {
+    if (selection === previewSelection) preview.close.textContent = "Close";
+  }
+}
+
+function renderPreviewImport(selection, job) {
+  selection.job = job;
+  selection.statusInterrupted = false;
+  preview.importButton.hidden = preview.again.hidden = true;
+  preview.feedback.className = "form-message";
+  setPreviewAction(importAction(job, selection));
+  switch (job.state) {
+    case "ready": {
+      const notice = job.warnings ? ` ${scanWarnings(job.warnings)}.` : "";
+      preview.feedback.textContent = `Source imported · ${job.tracks} audio track${job.tracks === 1 ? "" : "s"} in the catalog.${notice} Playback depends on available peers or cached audio.`;
+      break;
+    }
+    case "failed":
+      preview.feedback.classList.add("error");
+      preview.feedback.textContent = "Import failed. " + (job.error || "Review the offer again.");
+      preview.again.hidden = Boolean(job.retryFrom);
+      break;
+    case "scanning":
+      preview.feedback.textContent = "Metadata saved. Waiting for the library scan. You can close this window and follow Recent imports.";
+      break;
+    default:
+      preview.feedback.textContent = "Fetching metadata. You can close this window and follow Recent imports.";
+  }
+}
+
+function updatePreviewJob(items) {
+  const previous = previewSelection?.job;
+  if (!previous?.id) return;
+  const job = items.find(item => item.id === previous.id && (!previous.sourceId || item.sourceId === previous.sourceId));
+  if (!job) {
+    previewSelection.job = null;
+    setPreviewAction(null);
+    preview.feedback.className = "form-message error";
+    preview.feedback.textContent = "This import is no longer listed. Review the offer again.";
+    preview.again.hidden = false;
+  } else if (job.state !== previous.state || job.updatedAt !== previous.updatedAt || previewSelection.statusInterrupted) {
+    renderPreviewImport(previewSelection, job);
+  }
+}
+
+function interruptPreviewStatus() {
+  const job = previewSelection?.job;
+  if (!job || !["scanning", "fetching_metadata"].includes(job.state)) return;
+  previewSelection.statusInterrupted = true;
+  preview.feedback.className = "form-message error";
+  preview.feedback.textContent = "Could not check import progress. The job may still be running.";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button primary";
+  button.textContent = "Check status";
+  button.onclick = () => {
+    button.disabled = true;
+    refresh();
+  };
+  setPreviewAction(button);
+}
+
+async function importPreview(selection) {
+  if (!selection || preview.importButton.hidden || preview.importButton.disabled) return;
+  const { resultId, offerId, previewId, path } = selection;
+  const authorization = state.authorization;
+  preview.importButton.disabled = true;
+  preview.feedback.className = "form-message";
+  preview.feedback.textContent = "Saving metadata and scanning the library…";
+  try {
+    // Closing a preview should not interrupt a submitted library scan.
+    const receipt = await api(`${path}/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resultId, offerId, previewId }),
+    });
+    if (selection === previewSelection) {
+      renderPreviewImport(selection, { ...receipt.import, id: receipt.import.jobId });
+    }
+    if (authorization === state.authorization) refresh();
+  } catch (error) {
+    const retryable = !error.status || error.status >= 500;
+    if (retryable && authorization === state.authorization) refresh();
+    if (selection !== previewSelection) return;
+    preview.importButton.hidden = !retryable;
+    preview.importButton.disabled = !retryable;
+    preview.feedback.classList.add("error");
+    preview.feedback.textContent = error.status === 404 ? "Search expired. Start a new search." :
+      retryable ? "Could not confirm the import. Check Recent imports. You can safely retry this selection." : error.message;
+    preview.again.hidden = error.status !== 409;
+  }
+}
+
+discovery.results.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-preview]");
+  if (!button || !activeDiscovery) return;
+  const offer = button.closest("li");
+  preview.title.textContent = offer.querySelector(".offer-title").textContent;
+  preview.source.textContent = offer.querySelector("strong").textContent;
+  previewSelection = {
+    path: activeDiscovery.path,
+    resultId: decodeURIComponent(button.closest(".discovery-result").dataset.id),
+    offerId: decodeURIComponent(button.dataset.preview),
+    controller: new AbortController(),
+  };
+  preview.dialog.showModal();
+  requestPreview(previewSelection, false);
+});
+preview.kind.addEventListener("change", () => { preview.confirm.disabled = !preview.kind.value; });
+preview.confirm.addEventListener("click", () => confirmPreview(previewSelection));
+preview.importButton.addEventListener("click", () => importPreview(previewSelection));
+preview.again.addEventListener("click", () => requestPreview(previewSelection, false));
+preview.peers.addEventListener("click", () => requestPreview(previewSelection, true));
+preview.close.addEventListener("click", closePreview);
+preview.dialog.addEventListener("cancel", closePreview);
+
+discovery.results.addEventListener("toggle", (event) => {
+  if (!activeDiscovery || !event.target.matches(".discovery-result")) return;
+  const id = decodeURIComponent(event.target.dataset.id);
+  if (event.target.open) activeDiscovery.selected = id;
+  else if (activeDiscovery.selected === id) activeDiscovery.selected = "";
+}, true);
+discovery.more.addEventListener("click", (event) => {
+  if (event.detail <= 1) loadMoreDiscovery(activeDiscovery);
+});
+function changeDiscoveryPage(direction) {
+  activeDiscovery.selected = "";
+  readDiscovery(activeDiscovery, activeDiscovery.offset + direction * discoveryPageSize);
+}
+discovery.prev.addEventListener("click", () => changeDiscoveryPage(-1));
+discovery.next.addEventListener("click", () => changeDiscoveryPage(1));
+
+let refreshRequest = 0;
+
 async function refresh() {
   if (!state.authorization) return;
+  const request = ++refreshRequest;
+  const authorization = state.authorization;
+  const current = () => request === refreshRequest && authorization === state.authorization;
   elements.refresh.disabled = true;
   try {
     const session = await api("/api/v1/session");
+    if (!current()) return;
     state.session = session;
     const allowed = new Set(session.permissions || []);
     const canMonitor = allowed.has(permissions.monitoring);
     const canManageSources = allowed.has(permissions.sources);
+    if (!canManageSources) {
+      showDiscoverySettings(false);
+      clearDiscovery();
+      discovery.form.reset();
+      discovery.scopeLoaded = discovery.scopeChanged = false;
+    }
     const canSearchSoulseek = allowed.has(permissions.soulseekSearch);
     const canManageUsers = allowed.has(permissions.users);
     const canManageCatalog = allowed.has(permissions.catalog);
@@ -840,6 +1628,7 @@ async function refresh() {
       canManageCatalog ? api("/api/v1/catalog/artists") : Promise.resolve({ artists: [], aliases: [] }),
       canMonitor ? api("/api/v1/audit?limit=50") : Promise.resolve({ entries: [] }),
     ]);
+    if (!current()) return;
     const imports = importPayload.imports || [];
     const downloads = downloadPayload.downloads || [];
     const transfers = transferPayload.transfers || [];
@@ -858,6 +1647,7 @@ async function refresh() {
     renderTransfers(transfers);
     if (canMonitor) renderAudit(auditPayload.entries || []);
     renderSources(sources);
+    updatePreviewJob(imports);
     renderUsers(users, session);
     if (canManageCatalog) renderCatalog(catalogPayload);
     if (canManageSources) renderLibraryScan(scanStatus);
@@ -871,18 +1661,20 @@ async function refresh() {
     window.clearTimeout(state.refreshTimer);
     if (active) state.refreshTimer = window.setTimeout(refresh, 3000);
   } catch (error) {
+    if (!current()) return;
     if (error.status === 401) {
       state.authorization = "";
       sessionStorage.removeItem("peerphonic.authorization");
       showDashboard(false);
       elements.loginError.textContent = "The username or password is incorrect.";
     } else {
+      interruptPreviewStatus();
       elements.connection.textContent = "Connection error";
       elements.connection.classList.remove("online");
       elements.loginError.textContent = error.message;
     }
   } finally {
-    elements.refresh.disabled = false;
+    if (request === refreshRequest) elements.refresh.disabled = false;
   }
 }
 
@@ -1023,10 +1815,10 @@ elements.navigation.addEventListener("click", (event) => {
 });
 elements.logout.addEventListener("click", () => {
   window.clearTimeout(state.refreshTimer);
+  showDashboard(false);
   state.authorization = "";
   sessionStorage.removeItem("peerphonic.authorization");
   elements.password.value = "";
-  showDashboard(false);
 });
 
 elements.magnetForm.addEventListener("submit", async (event) => {
@@ -1036,13 +1828,14 @@ elements.magnetForm.addEventListener("submit", async (event) => {
   elements.importMessage.className = "form-message";
   elements.importMessage.textContent = "Adding magnet…";
   try {
-    await api("/api/v1/torrents/magnet", {
+    const job = await api("/api/v1/torrents/magnet", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ magnet: elements.magnetURI.value }),
     });
     elements.magnetForm.reset();
-    elements.importMessage.textContent = "Magnet accepted. Metadata retrieval is running in the background.";
+    elements.importMessage.textContent = job.state === "ready" ? "Source already imported."
+      : job.state === "scanning" ? scanPendingMessage : "Magnet accepted. See Recent imports for progress.";
     await refresh();
   } catch (error) {
     elements.importMessage.className = "form-message error";
@@ -1067,11 +1860,14 @@ elements.torrentForm.addEventListener("submit", async (event) => {
       body: file,
     });
     elements.torrentForm.reset();
-    elements.importMessage.textContent = `Imported ${result.name || file.name} (${result.tracks || 0} tracks).`;
+    elements.importMessage.textContent = result.jobId ? scanPendingMessage
+      : `Imported ${result.name || file.name} (${result.tracks || 0} tracks).`;
+    if (result.warnings) elements.importMessage.textContent += ` ${scanWarnings(result.warnings)}.`;
     await refresh();
   } catch (error) {
     elements.importMessage.className = "form-message error";
     elements.importMessage.textContent = error.message;
+    if (error.status >= 500) refresh();
   } finally {
     button.disabled = false;
   }
@@ -1288,7 +2084,8 @@ elements.trackMetadataForm.addEventListener("submit", async (event) => {
 elements.sources.addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button) return;
-  const { action, id, name } = button.dataset;
+  const { action, name } = button.dataset;
+  const id = button.closest("[data-source-id]").dataset.sourceId;
   let path = `/api/v1/torrents/${encodeURIComponent(id)}/${action}`;
   let method = "POST";
   if (action === "remove") {

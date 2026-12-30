@@ -65,6 +65,32 @@ credential key, cache, and torrent directories. Stop the process gracefully with
 Back up both the SQLite database and its generated `<database>.auth.key` file.
 The supported online backup command is described in [Operations](../operations.md).
 
+## Optional torrent discovery
+
+Add external Jackett or Prowlarr servers in the dashboard under
+**Settings → Torrent discovery → Add connection** or through the
+[settings API](../configuration.md#connection-settings-api).
+Use a Torznab endpoint reachable by the Peerphonic process. Send the external
+API key in its own field over HTTPS. Peerphonic encrypts it in the metadata
+database with the credential key. Leave managed Jackett disabled for this setup.
+
+For a separate Jackett process managed on the same host, bind its dashboard
+to loopback and keep its configuration directory private and persistent.
+Set these variables for the Peerphonic service and restart it.
+
+```bash
+export PEERPHONIC_JACKETT_ENABLED=true
+export PEERPHONIC_JACKETT_URL=http://127.0.0.1:9117
+export PEERPHONIC_JACKETT_API_KEY_FILE=/etc/peerphonic/jackett-api-key
+```
+
+The file must contain Jackett's current API key and be readable by the service
+account. Alternatively set `PEERPHONIC_JACKETT_API_KEY` through the service
+manager's secret mechanism and omit the file setting. Use [RuTracker setup](../configuration.md#configure-rutracker-in-managed-jackett)
+only with a trusted Jackett instance whose dashboard is private.
+To disconnect it, unset the three variables and restart Peerphonic. External
+connections can be disabled individually without restarting.
+
 ## Optional dashboard
 
 The dashboard in `web/` is static but expects `/api/` and `/rest/` to be proxied
