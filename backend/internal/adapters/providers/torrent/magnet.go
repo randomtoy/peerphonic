@@ -49,6 +49,9 @@ func waitMagnetMetadata(ctx context.Context, torrent *torrentclient.Torrent, exp
 		return nil, ctx.Err()
 	}
 	metadata := torrent.Metainfo()
+	// The client synthesizes a new timestamp on every read. Omit it so
+	// repeated retrieval of the same peer metadata yields stable bytes.
+	metadata.CreationDate = 0
 	if metadata.HashInfoBytes() != expected {
 		return nil, ports.ErrMetadataMismatch
 	}

@@ -187,7 +187,7 @@ func (s *sourceSearcherStub) PreviewCollection(
 	return s.collection, s.collectionErr
 }
 
-func (s *uriImporterStub) ImportURI(_ context.Context, uri string) (domain.SourceImport, error) {
+func (s *uriImporterStub) ImportURI(_ context.Context, uri string, _ *ports.SourceReview) (domain.SourceImport, error) {
 	s.uri = uri
 	return domain.SourceImport{
 		ID: "job-1", Provider: "torrent", SourceID: "abc", Name: "Album",

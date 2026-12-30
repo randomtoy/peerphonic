@@ -17,7 +17,14 @@ type SourceImporter interface {
 	Import(ctx context.Context, source io.Reader, kind domain.ContentKind) (SourceImportResult, error)
 }
 
+// SourceReview binds deferred retrieval to already reviewed metadata.
+// Manual URI imports have no review.
+type SourceReview struct {
+	ContentKind domain.ContentKind `json:"contentKind"`
+	Digest      [32]byte           `json:"digest"`
+}
+
 type SourceURIImporter interface {
-	ImportURI(ctx context.Context, uri string) (domain.SourceImport, error)
+	ImportURI(ctx context.Context, uri string, review *SourceReview) (domain.SourceImport, error)
 	SourceImports(ctx context.Context) ([]domain.SourceImport, error)
 }

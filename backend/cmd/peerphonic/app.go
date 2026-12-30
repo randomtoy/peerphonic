@@ -219,7 +219,8 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 			return fail(fmt.Errorf("prune provider cache: %w", err))
 		}
 	}
-	magnetImporter, err = torrentscanner.NewMagnetImporter(ctx, cfg.TorrentDir, torrentProvider, torrentImporter)
+	previewer := torrentprovider.NewPreviewer(torrentProvider)
+	magnetImporter, err = torrentscanner.NewMagnetImporter(ctx, cfg.TorrentDir, torrentProvider, previewer, torrentImporter)
 	if err != nil {
 		return fail(fmt.Errorf("initialize magnet imports: %w", err))
 	}
@@ -275,7 +276,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	newCollectionSearch := func(actor domain.User, query domain.CollectionSearchQuery) (*services.CollectionSearch, error) {
 		return services.NewCollectionSearch(discoverySettings, discoveryClient.NewSearch(), actor, query)
 	}
-	searches := services.NewSearchSessions(ctx, newCollectionSearch, torrentprovider.NewPreviewer(torrentProvider), catalog)
+	searches := services.NewSearchSessions(ctx, newCollectionSearch, previewer, catalog)
 	peerphonic.RegisterDiscoverySearches(mux, searches, userService)
 	peerphonic.RegisterDiscoverySettings(mux, discoverySettings, userService)
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))

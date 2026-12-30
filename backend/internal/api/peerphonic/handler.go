@@ -777,7 +777,7 @@ func newHandlerWithCatalog(
 				http.Error(writer, "invalid magnet request", http.StatusBadRequest)
 				return
 			}
-			item, err := uriImporter.ImportURI(request.Context(), payload.Magnet)
+			item, err := uriImporter.ImportURI(request.Context(), payload.Magnet, nil)
 			if err != nil {
 				http.Error(writer, "invalid magnet URI", http.StatusBadRequest)
 				return

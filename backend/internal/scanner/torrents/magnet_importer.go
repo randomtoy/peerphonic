@@ -3,6 +3,7 @@ package torrents
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,16 +30,18 @@ type magnetMetadataFetcher interface {
 type magnetImportRecord struct {
 	Import domain.SourceImport `json:"import"`
 	URI    string              `json:"uri"`
+	Review *ports.SourceReview `json:"review,omitempty"`
 }
 
 // MagnetImporter owns asynchronous magnet metadata retrieval and delegates
 // the resulting payload to the regular source importer.
 type MagnetImporter struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	root     string
-	fetcher  magnetMetadataFetcher
-	importer ports.SourceImporter
+	ctx             context.Context
+	cancel          context.CancelFunc
+	root            string
+	fetcher         magnetMetadataFetcher
+	reviewedFetcher magnetMetadataFetcher
+	importer        ports.SourceImporter
 
 	mu     sync.Mutex
 	jobs   map[string]magnetImportRecord
@@ -49,13 +52,13 @@ type MagnetImporter struct {
 func NewMagnetImporter(
 	ctx context.Context,
 	root string,
-	fetcher magnetMetadataFetcher,
+	fetcher, reviewedFetcher magnetMetadataFetcher,
 	importer ports.SourceImporter,
 ) (*MagnetImporter, error) {
 	workerContext, cancel := context.WithCancel(ctx)
 	manager := &MagnetImporter{
 		ctx: workerContext, cancel: cancel, root: filepath.Join(root, "imports"),
-		fetcher: fetcher, importer: importer,
+		fetcher: fetcher, reviewedFetcher: reviewedFetcher, importer: importer,
 		jobs: make(map[string]magnetImportRecord), active: make(map[string]struct{}),
 	}
 	if err := manager.load(); err != nil {
@@ -73,7 +76,7 @@ func NewMagnetImporter(
 	return manager, nil
 }
 
-func (m *MagnetImporter) ImportURI(ctx context.Context, uri string) (domain.SourceImport, error) {
+func (m *MagnetImporter) ImportURI(ctx context.Context, uri string, review *ports.SourceReview) (domain.SourceImport, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.SourceImport{}, err
 	}
@@ -83,11 +86,25 @@ func (m *MagnetImporter) ImportURI(ctx context.Context, uri string) (domain.Sour
 		return domain.SourceImport{}, fmt.Errorf("parse magnet URI: %w", err)
 	}
 	id := magnet.InfoHash.HexString()
+	if review != nil {
+		if m.reviewedFetcher == nil || magnet.InfoHash.IsZero() || (review.ContentKind != domain.ContentMusic && review.ContentKind != domain.ContentAudiobook) {
+			return domain.SourceImport{}, ports.ErrInvalidMetadata
+		}
+		// Never persist private indexer parameters or hand them to the
+		// manual magnet client. The isolated fetcher only needs the hash.
+		uri = "magnet:?xt=urn:btih:" + id
+		magnet.DisplayName = ""
+		snapshot := *review
+		review = &snapshot
+	}
 	now := time.Now().UTC()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if existing, ok := m.jobs[id]; ok && existing.Import.State != domain.SourceImportStateFailed {
+		if review != nil && (existing.Review == nil || *existing.Review != *review) {
+			return domain.SourceImport{}, ports.ErrMetadataMismatch
+		}
 		return existing.Import, nil
 	}
 	createdAt := now
@@ -100,7 +117,7 @@ func (m *MagnetImporter) ImportURI(ctx context.Context, uri string) (domain.Sour
 			SourceID: id, State: domain.SourceImportStateFetching,
 			CreatedAt: createdAt, UpdatedAt: now,
 		},
-		URI: uri,
+		URI: uri, Review: review,
 	}
 	m.jobs[id] = record
 	if err := m.persistLocked(record); err != nil {
@@ -158,12 +175,30 @@ func (m *MagnetImporter) run(id string) {
 	if !ok {
 		return
 	}
-	contents, err := m.fetcher.FetchMagnetMetadata(m.ctx, record.URI)
+	fetcher := m.fetcher
+	ctx := m.ctx
+	var kind domain.ContentKind
+	if record.Review != nil {
+		if m.reviewedFetcher == nil {
+			m.fail(id, ports.ErrUnsupportedSearch)
+			return
+		}
+		fetcher = m.reviewedFetcher
+		kind = record.Review.ContentKind
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+	}
+	contents, err := fetcher.FetchMagnetMetadata(ctx, record.URI)
 	if err != nil {
 		if m.ctx.Err() != nil {
 			return
 		}
 		m.fail(id, fmt.Errorf("fetch torrent metadata: %w", err))
+		return
+	}
+	if record.Review != nil && sha256.Sum256(contents) != record.Review.Digest {
+		m.fail(id, ports.ErrMetadataMismatch)
 		return
 	}
 	if err := m.setState(id, domain.SourceImportStateScanning); err != nil {
@@ -172,7 +207,7 @@ func (m *MagnetImporter) run(id string) {
 	}
 
 	for {
-		result, err := m.importer.Import(m.ctx, bytes.NewReader(contents), "")
+		result, err := m.importer.Import(m.ctx, bytes.NewReader(contents), kind)
 		if err == nil {
 			m.complete(id, result)
 			return
@@ -232,6 +267,12 @@ func (m *MagnetImporter) fail(id string, cause error) {
 	}
 	record.Import.State = domain.SourceImportStateFailed
 	record.Import.Error = cause.Error()
+	if record.Review != nil {
+		record.Import.Error = "could not import reviewed metadata"
+		if errors.Is(cause, ports.ErrMetadataMismatch) {
+			record.Import.Error = "metadata changed, preview the offer again"
+		}
+	}
 	record.Import.UpdatedAt = time.Now().UTC()
 	m.jobs[id] = record
 	_ = m.persistLocked(record)
