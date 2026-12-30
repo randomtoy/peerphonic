@@ -45,6 +45,7 @@ type metadataCatalog interface {
 	ports.MediaAnnotationStore
 	ports.PlayQueueStore
 	ports.UserStore
+	ports.DiscoverySettingsStore
 	ports.TransferLimitStore
 	ports.TrackPinStore
 	ports.AuditStore
@@ -257,6 +258,14 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/ready", peerphonic.NewReadinessHandler(catalog))
 	mux.Handle("/api/v1/metrics", peerphonic.NewMetricsHandler(httpMetrics, userService))
+	var managedJackett *services.ManagedJackett
+	if cfg.JackettEnabled {
+		managedJackett = &services.ManagedJackett{
+			URL: cfg.JackettURL, TimeoutSeconds: cfg.JackettTimeoutSeconds, Key: cfg.JackettKey,
+		}
+	}
+	discoverySettings := services.NewDiscoverySettingsService(catalog, credentialCodec, managedJackett)
+	mux.Handle("/api/v1/settings/discovery", peerphonic.NewDiscoverySettingsHandler(discoverySettings, userService))
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))
 	mux.Handle("/rest/", opensubsonic.NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
 		catalog, streaming, artwork, userService, soulseekDiscovery, transcoder, scanManager,
