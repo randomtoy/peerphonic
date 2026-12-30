@@ -198,7 +198,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		cfg.TorrentDir, catalog, torrentProvider, metadata.TagExtractor{}, artwork,
 	)
 	scanManager := scanner.NewManager(ctx, scanner.NewGroup(localScanner, torrentScanner))
-	torrentImporter := torrentscanner.NewImporter(cfg.TorrentDir, torrentProvider, scanManager)
+	torrentImporter := torrentscanner.NewImporter(cfg.TorrentDir, scanManager)
 	torrentManager := torrentscanner.NewSourceManager(torrentProvider, scanManager)
 	if cfg.Scan {
 		report, err := scanManager.ScanNow(ctx)

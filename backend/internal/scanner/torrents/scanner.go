@@ -2,6 +2,7 @@ package torrents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 	"github.com/randomtoy/peerphonic/backend/internal/scanner"
 )
+
+var errSkippedTorrent = errors.New("skipped torrent metadata")
 
 type Scanner struct {
 	root      string
@@ -50,7 +53,7 @@ func (s *Scanner) Scan(ctx context.Context) (scanner.Report, error) {
 			if os.IsNotExist(walkErr) && path == s.root {
 				return fs.SkipAll
 			}
-			warnings = append(warnings, scanner.Warning{Path: path, Err: walkErr})
+			warnings = append(warnings, scanner.Warning{Path: path, Err: fmt.Errorf("%w: %w", errSkippedTorrent, walkErr)})
 			if entry != nil && entry.IsDir() {
 				return fs.SkipDir
 			}
@@ -61,13 +64,13 @@ func (s *Scanner) Scan(ctx context.Context) (scanner.Report, error) {
 		}
 		file, err := os.Open(path)
 		if err != nil {
-			warnings = append(warnings, scanner.Warning{Path: path, Err: err})
+			warnings = append(warnings, scanner.Warning{Path: path, Err: fmt.Errorf("%w: %w", errSkippedTorrent, err)})
 			return nil
 		}
 		metadata, parseErr := s.provider.ReadCatalog(file)
 		closeErr := file.Close()
 		if parseErr != nil {
-			warnings = append(warnings, scanner.Warning{Path: path, Err: parseErr})
+			warnings = append(warnings, scanner.Warning{Path: path, Err: fmt.Errorf("%w: %w", errSkippedTorrent, parseErr)})
 			return nil
 		}
 		if closeErr != nil {

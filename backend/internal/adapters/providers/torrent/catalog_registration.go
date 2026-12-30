@@ -7,7 +7,7 @@ import (
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 )
 
-// ReadCatalog prepares a torrent for playback during scanning and import.
+// ReadCatalog prepares a torrent for playback during scanning.
 // Call ParseCatalog instead when inspecting an unconfirmed release.
 func (p *Provider) ReadCatalog(reader io.Reader) (Catalog, error) {
 	parsed, err := ParseCatalog(reader)

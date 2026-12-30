@@ -3,6 +3,7 @@ package torrents
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,13 +19,12 @@ type scanController interface {
 }
 
 type Importer struct {
-	root     string
-	provider *torrentprovider.Provider
-	scans    scanController
+	root  string
+	scans scanController
 }
 
-func NewImporter(root string, provider *torrentprovider.Provider, scans scanController) *Importer {
-	return &Importer{root: root, provider: provider, scans: scans}
+func NewImporter(root string, scans scanController) *Importer {
+	return &Importer{root: root, scans: scans}
 }
 
 func (i *Importer) Import(ctx context.Context, source io.Reader) (ports.SourceImportResult, error) {
@@ -32,7 +32,7 @@ func (i *Importer) Import(ctx context.Context, source io.Reader) (ports.SourceIm
 	if err != nil {
 		return ports.SourceImportResult{}, fmt.Errorf("read torrent upload: %w", err)
 	}
-	metadata, err := i.provider.ReadCatalog(bytes.NewReader(contents))
+	metadata, err := torrentprovider.ParseCatalog(bytes.NewReader(contents))
 	if err != nil {
 		return ports.SourceImportResult{}, err
 	}
@@ -60,8 +60,15 @@ func (i *Importer) Import(ctx context.Context, source io.Reader) (ports.SourceIm
 	if err := os.Rename(temporaryPath, target); err != nil {
 		return ports.SourceImportResult{}, fmt.Errorf("commit torrent metadata: %w", err)
 	}
-	if _, err := i.scans.ScanNow(ctx); err != nil {
+	report, err := i.scans.ScanNow(ctx)
+	if err != nil {
 		return ports.SourceImportResult{}, fmt.Errorf("scan imported torrent metadata: %w", err)
+	}
+	// A scan may succeed overall even when this particular source was skipped.
+	for _, warning := range report.Warnings {
+		if warning.Path == target && errors.Is(warning.Err, errSkippedTorrent) {
+			return ports.SourceImportResult{}, fmt.Errorf("register imported torrent: %w", warning.Err)
+		}
 	}
 	return ports.SourceImportResult{
 		SourceID: metadata.InfoHash, Name: metadata.Name, Tracks: len(metadata.Tracks),
