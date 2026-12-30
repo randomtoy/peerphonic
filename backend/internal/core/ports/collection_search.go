@@ -17,6 +17,8 @@ type CollectionSearcher interface {
 }
 
 type CollectionSearchPage struct {
+	// A provider may reuse a session-local collection ID across indexers or
+	// pages when it has verified that the offers represent the same content.
 	Collections []domain.DiscoveredCollection
 	NextCursor  string // Empty when the source has no further results.
 }

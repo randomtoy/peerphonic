@@ -97,3 +97,39 @@ func TestSearchSortOrdersAndStablePages(t *testing.T) {
 		})
 	}
 }
+
+func TestMergedCollectionKeepsOffersAndConflicts(t *testing.T) {
+	seven, eight, ten := int64(7), int64(8), int64(10)
+	search := &CollectionSearch{provider: resultStats{offers: map[string]ports.TorrentOfferStats{
+		"a": {Seeders: &seven}, "b": {Seeders: &eight}, "c": {Seeders: &ten},
+	}}}
+	s := searchSession{positions: make(map[string]int)}
+	item := func(id, indexer string) domain.DiscoveredCollection {
+		return domain.DiscoveredCollection{ID: id, CollectionMetadata: domain.CollectionMetadata{Title: "Winter", ContentKind: domain.ContentMusic, CollectionKind: domain.CollectionAlbum},
+			Offers: []domain.SourceOffer{{Ref: domain.OfferRef{ConnectionID: "home", IndexerID: indexer, Key: indexer}}}}
+	}
+	s.addCollection(item("one", "a"))
+	s.addCollection(item("two", "c"))
+	s.addCollection(item("one", "b"))
+	page := func(f *SearchFilters) SearchSnapshot {
+		v := SearchSnapshot{Results: s.results}
+		v.selectPage(search, SearchOptions{Sort: "seeders", Limit: 50, Filters: f})
+		return v
+	}
+	all := page(nil)
+	if all.Total != 2 || all.Results[0].ID != "two" || len(all.Results[1].Offers) != 2 {
+		t.Fatalf("incorrect grouping or summed seeders: %+v", all)
+	}
+	filtered := page(&SearchFilters{ConnectionID: "home", IndexerID: "b"})
+	if filtered.Total != 1 || filtered.Results[0].ID != "one" || len(filtered.Results[0].Offers) != 1 || filtered.Results[0].Offers[0].Ref.Key != "b" {
+		t.Fatalf("wrong filtered offers: %+v", filtered)
+	}
+	book := item("one", "d")
+	book.ContentKind, book.CollectionKind = domain.ContentAudiobook, domain.CollectionBook
+	s.addCollection(book)
+	s.addCollection(item("one", "e"))
+	conflict := page(&SearchFilters{ContentKind: domain.ContentUnknown})
+	if conflict.Total != 1 || conflict.Results[0].CollectionKind != domain.CollectionUnknown || len(conflict.Results[0].Offers) != 4 {
+		t.Fatalf("lost conflicting evidence: %+v", conflict)
+	}
+}

@@ -3,7 +3,6 @@ package torznab
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
 	"strconv"
 	"sync"
@@ -16,13 +15,22 @@ import (
 // Search is scoped to one owner and search lifetime. The shared HTTP client
 // keeps no result metadata or download links.
 type Search struct {
-	client *Client
-	mu     sync.RWMutex
-	offers map[string]OfferDetails
+	client        *Client
+	mu            sync.RWMutex
+	offers        map[string]OfferDetails
+	collectionIDs map[string]string
+	seen          map[offerLocation]bool
+}
+
+type offerLocation struct {
+	connection, indexer, hash, torrentURL, magnet string
 }
 
 func (c *Client) NewSearch() *Search {
-	return &Search{client: c, offers: make(map[string]OfferDetails)}
+	return &Search{
+		client: c, offers: make(map[string]OfferDetails),
+		collectionIDs: make(map[string]string), seen: make(map[offerLocation]bool),
+	}
 }
 
 func (s *Search) Details(ref domain.OfferRef) (OfferDetails, bool) {
@@ -103,10 +111,36 @@ func (s *indexerSearch) SearchCollections(ctx context.Context, q domain.Collecti
 		}
 		return empty, ports.SearchError{State: ports.DiscoveryInvalidResponse}
 	}
-	s.search.mu.Lock()
-	maps.Copy(s.search.offers, page.details)
-	s.search.mu.Unlock()
+	s.search.remember(&page)
 	return page.CollectionSearchPage, nil
+}
+
+// Assign equal identifiers only within this search. Neither the info hash
+// nor the download location is a public collection identifier.
+func (s *Search) remember(page *searchPage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items := page.Collections[:0]
+	for _, item := range page.Collections {
+		ref := item.Offers[0].Ref
+		detail := page.details[ref.Key]
+		if hash := detail.infoHash; hash != "" {
+			// Adjacent pages can overlap when a tracker updates its feed.
+			location := offerLocation{ref.ConnectionID, ref.IndexerID, hash, detail.torrentURL, detail.magnet}
+			if s.seen[location] {
+				continue
+			}
+			s.seen[location] = true
+			if id, found := s.collectionIDs[hash]; found {
+				item.ID = id
+			} else {
+				s.collectionIDs[hash] = item.ID
+			}
+		}
+		s.offers[ref.Key] = detail
+		items = append(items, item)
+	}
+	page.Collections = items
 }
 
 func (c *Client) limited(endpoint string) bool {

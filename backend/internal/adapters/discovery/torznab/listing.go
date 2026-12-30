@@ -130,10 +130,18 @@ func (item feedItem) collection(origin domain.OfferRef, key string) (domain.Disc
 	if title == "" {
 		return empty, details, false
 	}
-	if hash := attrs["infohash"]; len(hash) == 40 {
-		if _, err := hex.DecodeString(hash); err == nil && details.infoHash == "" {
-			details.infoHash = strings.ToLower(hash)
+	if hash := strings.ToLower(attrs["infohash"]); len(hash) == 40 {
+		if _, err := hex.DecodeString(hash); err == nil {
+			if details.infoHash != "" && details.infoHash != hash {
+				// Conflicting identifiers cannot establish a safe match.
+				details.infoHash = ""
+			} else {
+				details.infoHash = hash
+			}
 		}
+	}
+	if details.infoHash == "0000000000000000000000000000000000000000" {
+		details.infoHash = ""
 	}
 	details.Seeders = number(attrs["seeders"])
 	details.Peers = number(attrs["peers"])

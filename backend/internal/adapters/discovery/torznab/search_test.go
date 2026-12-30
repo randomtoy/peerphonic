@@ -118,3 +118,55 @@ func TestSearchErrorsAndCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchGroupsOnlyReliableIdentitiesAcrossIndexers(t *testing.T) {
+	const hash = "abcdef0123456789abcdef0123456789abcdef01"
+	const other = "abcdef0123456789abcdef0123456789abcdef02"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<rss xmlns:t="http://torznab.com/schemas/2015/feed"><channel>`)
+		item := func(link, id string) {
+			fmt.Fprintf(w, `<item><title>Зима</title><link>%s</link><t:attr name="infohash" value="%s"/></item>`, link, id)
+		}
+		if r.URL.Path == "/1/api" {
+			item("https://private.invalid/1", strings.ToUpper(hash))
+		} else {
+			item("magnet:?xt=urn:btih:"+hash, "")
+			item("magnet:?xt=urn:btih:"+hash, "") // repeated listing
+			item("https://private.invalid/2", other)
+			item("https://private.invalid/3", "")
+			item("https://private.invalid/4", "")
+			item("magnet:?xt=urn:btih:"+hash, other)
+			item("https://private.invalid/5", strings.Repeat("0", 40))
+			item("https://private.invalid/6", strings.Repeat("0", 40))
+		}
+		fmt.Fprint(w, `</channel></rss>`)
+	}))
+	defer server.Close()
+	client := New()
+	get := func(search *Search, indexer string) []domain.DiscoveredCollection {
+		t.Helper()
+		conn := ports.DiscoveryConnection{ID: "a", Provider: "prowlarr", URL: server.URL + "/1/api", TimeoutSeconds: 2}
+		src := search.ForIndexer(conn, "private-key", false, ports.IndexerStatus{ID: indexer, Capabilities: &ports.IndexerCapabilities{Text: true}})
+		page, err := src.SearchCollections(t.Context(), domain.CollectionSearchQuery{Scope: domain.SearchAllCollections, Text: "Зима"}, "", 100)
+		if err != nil || len(page.Collections) == 0 {
+			t.Fatalf("missing results: %v", err)
+		}
+		return page.Collections
+	}
+	search := client.NewSearch()
+	first := get(search, "1")[0]
+	next := get(search, "2")
+	if len(next) != 7 || next[0].ID != first.ID || next[0].Offers[0].Ref == first.Offers[0].Ref || first.ID == hash {
+		t.Fatal("same content did not retain its ID and separate offers")
+	}
+	seen := map[string]bool{}
+	for _, item := range next {
+		if seen[item.ID] {
+			t.Fatal("merged unrelated listings")
+		}
+		seen[item.ID] = true
+	}
+	if again := get(client.NewSearch(), "1")[0]; again.ID == first.ID {
+		t.Fatal("ID reused across searches")
+	}
+}

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -66,6 +67,7 @@ type searchSession struct {
 	cancel    context.CancelFunc
 	sources   []*sessionSource
 	results   []domain.DiscoveredCollection
+	positions map[string]int
 }
 
 // SearchSessions owns the provider data and all background work. The original
@@ -122,6 +124,7 @@ func (m *SearchSessions) Start(ctx context.Context, actor domain.User, query dom
 	s := &searchSession{id: rand.Text(), search: search, state: SearchRunning, expiresAt: time.Now().UTC().Add(searchLifetime), cancel: cancel}
 	s.sources = initialSources(settings)
 	s.defaults = settings.Filters
+	s.positions = make(map[string]int)
 	m.sessions[s.id] = s
 	s.timer = time.AfterFunc(searchLifetime, func() {
 		m.mu.Lock()
@@ -172,9 +175,9 @@ func (m *SearchSessions) Poll(actor domain.User, id string, options SearchOption
 		return SearchSnapshot{}, err
 	}
 	view := s.snapshot()
-	// Published collections are immutable. Capture the append-only prefix,
-	// then release the lock before filtering or sorting any user's results.
-	view.Results = s.results
+	// Later pages can update a collection. Capture its current metadata and
+	// the immutable prefix of its offers before releasing the lock.
+	view.Results = slices.Clone(s.results)
 	m.mu.Unlock()
 	view.selectPage(s.search, options)
 	return view, nil
@@ -319,12 +322,38 @@ func (s *searchSession) publish(result searchOutcome) []*sessionSource {
 		s.sources = slices.Replace(s.sources, i, i+1, jobs...)
 		return jobs
 	}
-	s.results = append(s.results, result.page.Collections...)
+	for _, item := range result.page.Collections {
+		s.addCollection(item)
+	}
 	source.State = SearchCompleted
 	source.Count = len(result.page.Collections)
 	source.cursor = result.page.NextCursor
 	source.HasMore = source.cursor != ""
 	return nil
+}
+
+// Only the provider can establish identity. Keep the first title and ID
+// stable as more offers arrive. Conflicting classifications stay unknown.
+func (s *searchSession) addCollection(item domain.DiscoveredCollection) {
+	position, found := s.positions[item.ID]
+	if !found {
+		s.positions[item.ID] = len(s.results)
+		s.results = append(s.results, item)
+		return
+	}
+	current := &s.results[position]
+	current.Offers = append(current.Offers, item.Offers...)
+	if current.ContentKind != item.ContentKind {
+		current.ContentKind = domain.ContentUnknown
+		current.CollectionKind = domain.CollectionUnknown
+	} else if current.CollectionKind != item.CollectionKind {
+		current.CollectionKind = domain.CollectionUnknown
+	}
+	current.Artist = cmp.Or(current.Artist, item.Artist)
+	current.Album = cmp.Or(current.Album, item.Album)
+	current.Author = cmp.Or(current.Author, item.Author)
+	current.Series = cmp.Or(current.Series, item.Series)
+	current.Year = cmp.Or(current.Year, item.Year)
 }
 
 func searchFailure(err error) (SearchState, string) {
