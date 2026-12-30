@@ -1,9 +1,9 @@
 # Peerphonic web player
 
-**Status — Design agreed on 30 December 2026.** The interactive prototype
-uses sample tracks and simulates playback without audio. The listener app,
-browser sessions, and player deployment are still to be implemented. The
-existing [web dashboard](../web/README.md) remains the administration UI.
+**Status — First implementation in progress.** The [listener app](../player/README.md)
+supports browser sessions, albums, search, favorites, and playback with an
+in-memory queue. This document describes the full first-release target.
+The [web dashboard](../web/README.md) remains the administration UI.
 
 The player is an optional browser client for the same catalog that third-party
 OpenSubsonic clients use. A listener chooses a track once. The backend resolves
@@ -171,7 +171,7 @@ Click durations came from Event Timing and frame intervals from
 In a separate comparison at 864 CSS pixels wide, narrowing search results
 moved the original transport bar by 324 pixels. The optimized bar stayed in
 place. The runs also covered a 1440 × 900 desktop viewport, a 320-pixel
-layout, and reduced motion. Physical devices and real audio remain untested.
+layout, and reduced motion. These measurements predate integration with the backend. Test real audio on physical devices before release.
 
 ## First-release checks
 
