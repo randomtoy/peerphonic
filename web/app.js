@@ -862,6 +862,7 @@ async function loadDiscoveryScope() {
 }
 
 function clearDiscovery() {
+  closePreview();
   const previous = activeDiscovery;
   activeDiscovery = null;
   if (previous) {
@@ -971,7 +972,7 @@ function renderDiscovery(search, view) {
       const seeders = offer.seeders == null ? "" : `${offer.seeders} seeder${offer.seeders === 1 ? "" : "s"}`;
       const date = offer.publishedAt ? new Date(offer.publishedAt).toLocaleDateString() : "";
       const facts = [offer.format?.toUpperCase(), size, seeders, offer.freeleech && "Freeleech", date].filter(Boolean);
-      return { label, title: offer.title, facts: facts.join(" · ") };
+      return { id: offer.offerId, label, title: offer.title, facts: facts.join(" · ") };
     });
     const collection = result.collectionKind === "unknown" ? "" : result.collectionKind.replaceAll("_", " ");
     const summary = offers.length === 1 ? [offers[0].label, offers[0].facts] : [`${offers.length} offers`];
@@ -981,8 +982,9 @@ function renderDiscovery(search, view) {
       <summary><span class="status">${kinds[result.contentKind] || "Unknown"}</span> <strong>${escapeHTML(result.title)}</strong>
         <span class="source-meta">${details.map((detail) => `<span>${escapeHTML(detail)}</span>`).join("")}</span>
       </summary>
-      <ul class="discovery-offers">${offers.map((offer) => `<li><strong>${escapeHTML(offer.label)}</strong> · ${escapeHTML(offer.title)}
-        <span class="source-meta">${escapeHTML(offer.facts)}</span></li>`).join("")}</ul>
+      <ul class="discovery-offers">${offers.map((offer) => `<li><strong>${escapeHTML(offer.label)}</strong> · <span class="offer-title">${escapeHTML(offer.title)}</span>
+        <span class="source-meta">${escapeHTML(offer.facts)}</span>
+        <button type="button" class="button secondary" data-preview="${encodeURIComponent(offer.id)}">Preview</button></li>`).join("")}</ul>
     </details>`;
   }).join("");
   if (focused) {
@@ -1136,6 +1138,73 @@ discovery.cancel.addEventListener("click", () => {
   discovery.prev.disabled = discovery.next.disabled = true;
   readDiscovery(activeDiscovery, activeDiscovery.offset, true);
 });
+const preview = {
+  dialog: document.querySelector("#discovery-preview"),
+  title: document.querySelector("#preview-title"),
+  source: document.querySelector("#preview-source"),
+  status: document.querySelector("#preview-status"),
+  close: document.querySelector("#preview-close"),
+  peers: document.querySelector("#preview-peers"),
+};
+let previewSelection = null;
+
+function closePreview() {
+  previewSelection?.controller.abort();
+  previewSelection = null;
+  preview.dialog.close();
+}
+
+async function requestPreview(selection, fetchPeers) {
+  const { resultId, offerId, controller, path } = selection;
+  preview.close.textContent = "Cancel";
+  preview.peers.hidden = true;
+  preview.status.className = "form-message";
+  preview.status.textContent = fetchPeers ? "Waiting for peer metadata (up to 45 seconds)…" : "Reading metadata…";
+  try {
+    const receipt = await api(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({ resultId, offerId, fetchPeers }),
+    });
+    if (selection !== previewSelection) return;
+    if (receipt.needsPeers) {
+      preview.status.classList.add("warning");
+      preview.status.textContent = "This magnet may require a peer connection. Peers can see your server’s IP address. Only metadata will be requested.";
+      preview.peers.hidden = false;
+    } else {
+      const { tracks, files, totalBytes } = receipt.preview;
+      preview.status.textContent = `${tracks} audio track${tracks === 1 ? "" : "s"} · ${files} file${files === 1 ? "" : "s"} · ${formatBytes(totalBytes, true)}`;
+    }
+  } catch (error) {
+    if (selection !== previewSelection) return;
+    preview.status.classList.add("error");
+    preview.status.textContent = error.status === 404 ? "Search expired or offer unavailable. Start a new search." : error.message;
+    if (fetchPeers && error.status === 504) preview.peers.hidden = false;
+  } finally {
+    if (selection === previewSelection) preview.close.textContent = "Close";
+  }
+}
+
+discovery.results.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-preview]");
+  if (!button || !activeDiscovery) return;
+  const offer = button.closest("li");
+  preview.title.textContent = offer.querySelector(".offer-title").textContent;
+  preview.source.textContent = offer.querySelector("strong").textContent;
+  previewSelection = {
+    path: `${activeDiscovery.path}/preview`,
+    resultId: decodeURIComponent(button.closest(".discovery-result").dataset.id),
+    offerId: decodeURIComponent(button.dataset.preview),
+    controller: new AbortController(),
+  };
+  preview.dialog.showModal();
+  requestPreview(previewSelection, false);
+});
+preview.peers.addEventListener("click", () => requestPreview(previewSelection, true));
+preview.close.addEventListener("click", closePreview);
+preview.dialog.addEventListener("cancel", closePreview);
+
 discovery.results.addEventListener("toggle", (event) => {
   if (!activeDiscovery || !event.target.matches(".discovery-result")) return;
   const id = decodeURIComponent(event.target.dataset.id);

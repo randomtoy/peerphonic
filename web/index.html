@@ -186,6 +186,16 @@
             <p id="discovery-message" class="form-message" role="status"></p>
             <ul id="discovery-sources" aria-label="Indexer status"></ul>
             <div id="discovery-results" class="source-list"></div>
+            <dialog id="discovery-preview" aria-labelledby="preview-title" aria-describedby="preview-status">
+              <p class="eyebrow">TORRENT PREVIEW</p>
+              <h3 id="preview-title"></h3>
+              <p id="preview-source" class="muted"></p>
+              <p id="preview-status" class="form-message" role="status"></p>
+              <div class="source-actions">
+                <button id="preview-close" class="button secondary" type="button" autofocus>Close</button>
+                <button id="preview-peers" class="button primary" type="button" hidden>Fetch metadata from peers</button>
+              </div>
+            </dialog>
             <div id="discovery-pages" class="source-actions" hidden>
               <button id="discovery-prev" class="button secondary" type="button">Previous</button>
               <span id="discovery-range" class="pill"></span>

@@ -201,6 +201,13 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .discovery-result .status { margin-right: 10px; }
 .discovery-result strong { font-size: 13px; overflow-wrap: anywhere; }
 .discovery-result .source-meta { font-size: 11px; }
+#discovery-preview { width: min(460px, 92vw); padding: 24px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); overflow-wrap: anywhere; }
+#discovery-preview::backdrop { background: rgb(0 0 0 / 65%); }
+#preview-title { margin-bottom: 6px; font-size: 17px; }
+#preview-source { font-size: 12px; }
+#preview-status { margin: 20px 0; line-height: 1.6; font-size: 13px; }
+#preview-status.warning { color: var(--warning); }
+.discovery-offers .button { margin-top: 10px; }
 .discovery-offers { margin: 14px 0 0; padding: 0; list-style: none; }
 .discovery-offers li { padding: 12px 0 0; margin-top: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: 12px; }
 .search-results { margin-top: 18px; }

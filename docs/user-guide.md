@@ -87,6 +87,12 @@ matching offers determines its position when sorting by seeders. The open
 card stays selected as results arrive or the sort order changes, even if
 it moves to a different page.
 
+Select **Preview** on an offer to see its track count, file count and total
+size. For a magnet, select **Fetch metadata from peers** only if you are
+comfortable sharing your server's IP address with peers. **Cancel** or Esc
+ends the wait. If no peers respond within 45 seconds, retry or choose a
+torrent file. Preview leaves the library and media cache unchanged.
+
 Use **Filters** to narrow the current results by content type, collection,
 indexer, format, size, year, author, series, seeders or freeleech. Enter
 multiple formats separated by commas to match any of them. **Apply filters**
