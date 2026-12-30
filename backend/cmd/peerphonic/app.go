@@ -31,6 +31,7 @@ import (
 )
 
 type application struct {
+	searches            *services.SearchSessions
 	newCollectionSearch func(domain.User, domain.CollectionSearchQuery) (*services.CollectionSearch, error)
 	discoveryChecks     *services.DiscoveryChecks
 	handler             http.Handler
@@ -271,6 +272,11 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	discoveryClient := torznab.New()
 	discoveryChecks := services.NewDiscoveryChecks(ctx, discoveryClient)
 	discoverySettings := services.NewDiscoverySettingsService(catalog, credentialCodec, managedJackett, discoveryChecks)
+	newCollectionSearch := func(actor domain.User, query domain.CollectionSearchQuery) (*services.CollectionSearch, error) {
+		return services.NewCollectionSearch(discoverySettings, discoveryClient.NewSearch(), actor, query)
+	}
+	searches := services.NewSearchSessions(ctx, newCollectionSearch)
+	peerphonic.RegisterDiscoverySearches(mux, searches, userService)
 	peerphonic.RegisterDiscoverySettings(mux, discoverySettings, userService)
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))
 	mux.Handle("/rest/", opensubsonic.NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
@@ -287,17 +293,19 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		time.Duration(cfg.AuthBlockSeconds)*time.Second,
 	)
 	return &application{
-		newCollectionSearch: func(actor domain.User, query domain.CollectionSearchQuery) (*services.CollectionSearch, error) {
-			return services.NewCollectionSearch(discoverySettings, discoveryClient.NewSearch(), actor, query)
-		},
-		discoveryChecks: discoveryChecks,
-		handler:         httpMetrics.Wrap(audit.Wrap(authLimiter.Wrap(mux))), catalog: catalog, torrentProvider: torrentProvider,
+		newCollectionSearch: newCollectionSearch,
+		searches:            searches,
+		discoveryChecks:     discoveryChecks,
+		handler:             httpMetrics.Wrap(audit.Wrap(authLimiter.Wrap(mux))), catalog: catalog, torrentProvider: torrentProvider,
 		soulseekProvider: soulseekClient, magnetImporter: magnetImporter,
 	}, nil
 }
 
 func (a *application) Close() error {
 	var closeErrors []error
+	if a.searches != nil {
+		a.searches.Close()
+	}
 	if a.discoveryChecks != nil {
 		a.discoveryChecks.Close()
 	}

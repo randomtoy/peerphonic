@@ -30,13 +30,13 @@ const (
 )
 
 type SearchSource struct {
-	ConnectionID   string
-	ConnectionName string
-	IndexerID      string
-	State          SearchState
-	Failure        string
-	Count          int
-	HasMore        bool
+	ConnectionID   string      `json:"connectionId"`
+	ConnectionName string      `json:"connectionName"`
+	IndexerID      string      `json:"indexerId,omitempty"`
+	State          SearchState `json:"state"`
+	Failure        string      `json:"failure,omitempty"`
+	Count          int         `json:"count"`
+	HasMore        bool        `json:"hasMore"`
 }
 
 type SearchSnapshot struct {

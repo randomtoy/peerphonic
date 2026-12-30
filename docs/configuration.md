@@ -146,6 +146,34 @@ Check for `checking: true` while a probe is pending. Completed results include
 `timeout` and `invalid_response`. A reachable server can still report a failed
 indexer. Use the final Torznab URL because probes do not follow redirects.
 
+### Search sessions
+
+Open **Sources → Torrent discovery** or use the API with `sources.manage`.
+Searches use configured connections and leave the library and downloads unchanged.
+
+- `POST /api/v1/discovery/searches` starts a search. Send a JSON body such as
+  `{"scope":"music","text":"Winter"}`. The response is HTTP 202 with a temporary
+  `searchId` and a polling URL in `Location`.
+- `GET /api/v1/discovery/searches/{searchId}?offset=0&limit=50` returns the
+  current page, total count and per-indexer progress in `sources`. Poll once
+  per second while `state` is `running`. Terminal states are `completed`,
+  `failed` and `cancelled`. Check individual source failures even if the
+  search completed. Paging reads existing results without contacting indexers.
+- `DELETE /api/v1/discovery/searches/{searchId}` cancels outstanding work
+  and returns HTTP 204. Completed results remain readable until expiry.
+
+The required `scope` is `music`, `audiobook` or `all`. Music searches accept
+`artist`, `album` and the boolean `discography`. Audiobook searches accept
+`author`, `bookTitle` and `series`. All scopes accept `text`. Supply at least
+one nonempty text field and at most 512 characters across the fields.
+Changing scope starts a new session.
+
+Peerphonic runs up to four indexer jobs at once and requests up to 100 results
+per indexer. A page contains up to 50 results. Sessions are private to the
+user who started them and expire after 30 minutes or on restart. Requests
+for another user's session or an expired ID return HTTP 404. When running
+multiple replicas, route each session's requests to the same instance.
+
 ## Soulseek and slskd
 
 | JSON field | Environment | CLI | Default |

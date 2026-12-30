@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/config"
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
@@ -110,5 +111,109 @@ func TestSearchSavedIndexerWithoutImport(t *testing.T) {
 	}
 	if artists, err := app.catalog.Artists(t.Context()); err != nil || len(artists) != 0 {
 		t.Fatal("search changed catalog")
+	}
+}
+
+func TestDiscoverySearchHTTP(t *testing.T) {
+	started, stopped := make(chan struct{}), make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch q.Get("t") {
+		case "caps":
+			io.WriteString(w, `<caps><searching><search available="yes" supportedParams="q"/></searching>
+				<categories><category id="3000"><subcat id="3030"/></category></categories></caps>`)
+		case "search":
+			if q.Get("q") == "slow" {
+				close(started)
+				<-r.Context().Done()
+				close(stopped)
+				return
+			}
+			io.WriteString(w, `<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
+				<item><title>Ветер</title><link>https://indexer.invalid/file?apikey=fixture-secret</link>
+				<torznab:attr name="category" value="3030"/></item></channel></rss>`)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	defer upstream.Close()
+	cfg := config.Defaults()
+	cfg.MusicDir, cfg.CacheDir, cfg.TorrentDir = t.TempDir(), t.TempDir(), t.TempDir()
+	cfg.Scan, cfg.TorrentPort = false, 0
+	cfg.Database = filepath.Join(t.TempDir(), "catalog.db")
+	app, err := buildApplication(t.Context(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.SetBasicAuth(cfg.Username, cfg.Password)
+		rec := httptest.NewRecorder()
+		app.handler.ServeHTTP(rec, req)
+		if rec.Code != status || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s %s: HTTP %d, expected %d and no-store", method, path, rec.Code, status)
+		}
+		for _, private := range []string{"fixture-secret", "indexer.invalid", "cursor", "offerRef"} {
+			if strings.Contains(rec.Body.String(), private) {
+				t.Fatal("private data returned to browser")
+			}
+		}
+		return rec
+	}
+	const endpoint = "/api/v1/discovery/searches"
+	request("POST", endpoint, `{"scope":"music","author":"invalid"}`, 400)
+	request("POST", endpoint, `{"scope":"all","text":"winter","url":"other"}`, 400)
+	request("GET", endpoint+"/missing", "", 404)
+	request("GET", endpoint+"/missing?offset=-1", "", 400)
+	request("GET", endpoint+"/missing?limit=51", "", 400)
+	request("PUT", "/api/v1/settings/discovery", `{"version":0,"connections":[{"provider":"prowlarr","name":"Books","url":"`+upstream.URL+`/7/api","timeoutSeconds":30,"apiKey":"fixture-secret","indexers":[{"id":"7","categories":[3000]}]}]}`, 200)
+	start := func(title string) string {
+		t.Helper()
+		rec := request("POST", endpoint, `{"scope":"audiobook","bookTitle":"`+title+`"}`, 202)
+		var view struct{ SearchID, Scope, State string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view.SearchID == "" || view.State != "running" ||
+			view.Scope != "audiobook" || rec.Header().Get("Location") != endpoint+"/"+view.SearchID || rec.Header().Get("Retry-After") != "1" {
+			t.Fatal("missing async search handle")
+		}
+		return rec.Header().Get("Location")
+	}
+	slow := start("slow")
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("upstream request did not start")
+	}
+	path := start("Ветер")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rec := request("GET", path+"?limit=1", "", 200)
+		if rec.Header().Get("Retry-After") == "" {
+			var view struct {
+				State   string
+				Sources []services.SearchSource
+				Results []struct{ ID, Title, ContentKind string }
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view.State != "completed" ||
+				len(view.Sources) != 1 || view.Sources[0].Count != 1 || view.Sources[0].IndexerID != "7" ||
+				len(view.Results) != 1 || view.Results[0].ID == "" || view.Results[0].Title != "Ветер" || view.Results[0].ContentKind != "audiobook" {
+				t.Fatalf("unexpected results: %+v", view)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("independent search blocked")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	request("DELETE", slow, "", 204)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("search cancellation did not reach provider")
+	}
+	if !strings.Contains(request("GET", slow, "", 200).Body.String(), `"state":"cancelled"`) {
+		t.Fatal("cancelled search still running")
 	}
 }
