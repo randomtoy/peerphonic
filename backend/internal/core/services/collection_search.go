@@ -29,9 +29,9 @@ func NewCollectionSearch(settings *DiscoverySettingsService, provider ports.Inde
 	return &CollectionSearch{settings: settings, provider: provider, actor: actor, query: query}, nil
 }
 
-func (s *CollectionSearch) SearchIndexer(ctx context.Context, connectionID, indexerID, cursor string, limit int) (ports.CollectionSearchPage, error) {
+func (s *CollectionSearch) SearchIndexer(ctx context.Context, version int64, connectionID, indexerID, cursor string, limit int) (ports.CollectionSearchPage, error) {
 	var empty ports.CollectionSearchPage
-	snapshot, err := s.settings.CheckConnection(ctx, s.actor, connectionID, false)
+	snapshot, err := s.settings.checkConnection(ctx, s.actor, connectionID, false, &version)
 	if err != nil {
 		return empty, err
 	}
@@ -39,7 +39,14 @@ func (s *CollectionSearch) SearchIndexer(ctx context.Context, connectionID, inde
 	if err != nil {
 		return empty, err
 	}
-	conn, key, err := s.settings.ResolveConnection(ctx, s.actor, connectionID)
+	record, err := s.settings.store.DiscoverySettings(ctx)
+	if err != nil {
+		return empty, err
+	}
+	if record.Version != version {
+		return empty, ports.ErrDiscoverySettingsConflict
+	}
+	conn, key, err := s.settings.resolve(record, connectionID)
 	if err != nil {
 		return empty, err
 	}

@@ -346,10 +346,10 @@ func (m *SearchSessions) run(ctx context.Context, s *searchSession, pending []*s
 func (s *searchSession) fetch(ctx context.Context, source *sessionSource) searchOutcome {
 	result := searchOutcome{source: source}
 	if source.IndexerID != "" {
-		result.page, result.err = s.search.SearchIndexer(ctx, source.ConnectionID, source.IndexerID, source.cursor, searchBatchSize)
+		result.page, result.err = s.search.SearchIndexer(ctx, s.settingsVersion, source.ConnectionID, source.IndexerID, source.cursor, searchBatchSize)
 		return result
 	}
-	status, err := s.search.settings.CheckConnection(ctx, s.search.actor, source.ConnectionID, false)
+	status, err := s.search.settings.checkConnection(ctx, s.search.actor, source.ConnectionID, false, &s.settingsVersion)
 	if err != nil {
 		result.err = err
 		return result

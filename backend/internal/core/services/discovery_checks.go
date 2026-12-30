@@ -156,6 +156,10 @@ func (s *DiscoverySettingsService) Statuses(ctx context.Context, actor domain.Us
 // CheckConnection refreshes on explicit request. Search callers can reuse a
 // recent result. Concurrent callers share the same in-flight probe.
 func (s *DiscoverySettingsService) CheckConnection(ctx context.Context, actor domain.User, id string, force bool) (ports.DiscoveryStatus, error) {
+	return s.checkConnection(ctx, actor, id, force, nil)
+}
+
+func (s *DiscoverySettingsService) checkConnection(ctx context.Context, actor domain.User, id string, force bool, version *int64) (ports.DiscoveryStatus, error) {
 	if !actor.HasPermission(domain.PermissionSourcesManage) {
 		return ports.DiscoveryStatus{}, ports.ErrForbidden
 	}
@@ -165,6 +169,10 @@ func (s *DiscoverySettingsService) CheckConnection(ctx context.Context, actor do
 	if err != nil {
 		m.mu.Unlock()
 		return ports.DiscoveryStatus{}, err
+	}
+	if version != nil && record.Version != *version {
+		m.mu.Unlock()
+		return ports.DiscoveryStatus{}, ports.ErrDiscoverySettingsConflict
 	}
 	known := id == ManagedJackettID && s.managed != nil
 	for _, c := range record.Connections {

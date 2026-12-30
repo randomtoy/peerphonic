@@ -89,10 +89,10 @@ func TestSearchSavedIndexerWithoutImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := search.SearchIndexer(t.Context(), id, "9", "", 1); !errors.Is(err, ports.ErrNotFound) {
+	if _, err := search.SearchIndexer(t.Context(), saved.Version, id, "9", "", 1); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("unselected indexer: %v", err)
 	}
-	page, err := search.SearchIndexer(t.Context(), id, "7", "", 1)
+	page, err := search.SearchIndexer(t.Context(), saved.Version, id, "7", "", 1)
 	if err != nil || len(page.Collections) != 1 || page.Collections[0].ContentKind != domain.ContentAudiobook || page.NextCursor != "1" {
 		t.Fatalf("first page: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestSearchSavedIndexerWithoutImport(t *testing.T) {
 	if !strings.Contains(settings("GET", "/status", ""), `"tracker":"available"`) {
 		t.Fatal("successful search did not update status")
 	}
-	_, err = search.SearchIndexer(t.Context(), id, "7", page.NextCursor, 1)
+	_, err = search.SearchIndexer(t.Context(), saved.Version, id, "7", page.NextCursor, 1)
 	if !errors.Is(err, ports.SearchError{State: ports.DiscoveryRateLimited}) || !strings.Contains(settings("GET", "/status", ""), `"tracker":"rate_limited"`) {
 		t.Fatal("rate limit not reported")
 	}
@@ -188,7 +188,7 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 	request("GET", endpoint+"/missing", "", 404)
 	request("GET", endpoint+"/missing?offset=-1", "", 400)
 	request("GET", endpoint+"/missing?limit=51", "", 400)
-	request("PUT", "/api/v1/settings/discovery", `{"version":0,"filters":{"minSeeders":2},"connections":[{"provider":"prowlarr","name":"Books","url":"`+upstream.URL+`/7/api","timeoutSeconds":30,"apiKey":"fixture-secret","indexers":[{"id":"7","categories":[3000]}]}]}`, 200)
+	saved := request("PUT", "/api/v1/settings/discovery", `{"version":0,"filters":{"minSeeders":2},"connections":[{"provider":"prowlarr","name":"Books","url":"`+upstream.URL+`/7/api","timeoutSeconds":30,"apiKey":"fixture-secret","indexers":[{"id":"7","categories":[3000]}]}]}`, 200)
 	start := func(title string) string {
 		t.Helper()
 		rec := request("POST", endpoint, `{"scope":"audiobook","bookTitle":"`+title+`"}`, 202)
@@ -287,5 +287,40 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 	request("POST", path+"/more", `{"batch":2}`, 409)
 	if calls.Load() != 3 {
 		t.Fatal("duplicate upstream continuation")
+	}
+
+	// Reusing the connection ID must not forward old queries to a new host.
+	var settings services.DiscoverySettings
+	if err := json.Unmarshal(saved.Body.Bytes(), &settings); err != nil {
+		t.Fatal(err)
+	}
+	stale := start("private")
+	wait := func() string {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			rec := request("GET", stale, "", 200)
+			if rec.Header().Get("Retry-After") == "" {
+				return rec.Body.String()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("search did not finish")
+		return ""
+	}
+	if !strings.Contains(wait(), `"hasMore":true`) {
+		t.Fatal("missing continuation")
+	}
+	replacement := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("t") != "caps" {
+			t.Error("old search reached replacement server")
+		}
+		io.WriteString(w, `<caps><searching><search available="yes" supportedParams="q"/></searching><categories><category id="3030"/></categories></caps>`)
+	}))
+	defer replacement.Close()
+	request("PUT", "/api/v1/settings/discovery", `{"version":1,"connections":[{"id":"`+settings.Connections[0].ID+`","provider":"prowlarr","name":"Books","url":"`+replacement.URL+`/7/api","timeoutSeconds":5,"apiKey":"new-key","indexers":[{"id":"7"}]}]}`, 200)
+	request("POST", stale+"/more", `{"batch":1}`, 202)
+	if !strings.Contains(wait(), `"failure":"settings_changed"`) || calls.Load() != 4 {
+		t.Fatal("stale continuation should fail without sending a query")
 	}
 }
