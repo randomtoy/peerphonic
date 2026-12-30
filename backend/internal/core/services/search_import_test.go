@@ -23,7 +23,7 @@ func (r *importRecorder) Import(_ context.Context, src io.Reader, kind domain.Co
 	data, err := io.ReadAll(src)
 	r.files++
 	r.data, r.kind = string(data), kind
-	return ports.SourceImportResult{SourceID: "stored", Tracks: 2, JobID: r.jobID}, err
+	return ports.SourceImportResult{SourceID: "stored", Tracks: 2, Warnings: 1, JobID: r.jobID}, err
 }
 func (r *importRecorder) ImportURI(_ context.Context, uri string, review *ports.SourceReview) (domain.SourceImport, error) {
 	r.jobs++
@@ -66,7 +66,7 @@ func TestImportUsesOnlyConfirmedMetadata(t *testing.T) {
 			t.Fatal("invalid import accepted")
 		}
 		result, err := m.ImportPreview(t.Context(), owner, v.ID, "same", id, view.PreviewID)
-		if err != nil || result.Import == nil || result.Import.SourceID != "stored" || result.Import.Tracks != 2 ||
+		if err != nil || result.Import == nil || result.Import.SourceID != "stored" || result.Import.Tracks != 2 || result.Import.Warnings != 1 ||
 			rec.files != 1 || rec.jobs != 0 || rec.kind != domain.ContentAudiobook || rec.data != "valid" || resolves != 2 {
 			t.Fatalf("import: %+v, %+v, %v", result, rec, err)
 		}

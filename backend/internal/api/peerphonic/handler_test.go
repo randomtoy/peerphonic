@@ -3,6 +3,7 @@ package peerphonic
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 type cacheStatusStub struct{}
 
 type sourceImporterStub struct {
+	err      error
 	jobID    string
 	contents string
 }
@@ -89,7 +91,7 @@ func (s *sourceImporterStub) Import(_ context.Context, source io.Reader, _ domai
 		return ports.SourceImportResult{}, err
 	}
 	s.contents = string(contents)
-	return ports.SourceImportResult{SourceID: "abc", Name: "Album", Tracks: 2, JobID: s.jobID}, nil
+	return ports.SourceImportResult{SourceID: "abc", Name: "Album", Tracks: 2, JobID: s.jobID, Warnings: 1}, s.err
 }
 
 func (cacheStatusStub) Stats(context.Context) (domain.CacheStats, error) {
@@ -631,7 +633,7 @@ func TestTorrentImportRequiresBasicAuthentication(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusCreated || importer.contents != "torrent" ||
 		!strings.Contains(response.Body.String(), `"id":"abc"`) ||
-		!strings.Contains(response.Body.String(), `"tracks":2`) {
+		!strings.Contains(response.Body.String(), `"tracks":2`) || !strings.Contains(response.Body.String(), `"warnings":1`) {
 		t.Fatalf("status = %d, body = %s, imported = %q", response.Code, response.Body.String(), importer.contents)
 	}
 	importer.jobID = "queued"
@@ -644,11 +646,26 @@ func TestTorrentImportRequiresBasicAuthentication(t *testing.T) {
 	}
 }
 
+func TestRegistrationFailureDoesNotLeakCatalogErrors(t *testing.T) {
+	err := fmt.Errorf("%w: private database details", ports.ErrImportRegistration)
+	handler := NewHandler(nil, &sourceImporterStub{err: err}, nil, nil, nil, nil, "alice", "secret")
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/torrents", strings.NewReader("torrent"))
+	request.SetBasicAuth("alice", "secret")
+	upload, discovery := httptest.NewRecorder(), httptest.NewRecorder()
+	handler.ServeHTTP(upload, request)
+	writeMetadataReceipt(discovery, services.MetadataReceipt{}, err, true)
+	for _, response := range []*httptest.ResponseRecorder{upload, discovery} {
+		if response.Code != http.StatusInternalServerError || strings.TrimSpace(response.Body.String()) != ports.ErrImportRegistration.Error() {
+			t.Fatalf("registration error: %d %q", response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestMagnetImportIsAsynchronousAndListed(t *testing.T) {
 	t.Parallel()
 
 	importer := &uriImporterStub{items: []domain.SourceImport{{
-		ID: "job-1", Provider: "torrent", SourceID: "abc", Name: "Album", Tracks: 4,
+		ID: "job-1", Provider: "torrent", SourceID: "abc", Name: "Album", Tracks: 4, Warnings: 2,
 		State: domain.SourceImportStateReady, CreatedAt: time.Unix(1, 0), UpdatedAt: time.Unix(2, 0),
 	}}}
 	handler := NewHandler(nil, nil, importer, nil, nil, nil, "alice", "secret")
@@ -675,7 +692,7 @@ func TestMagnetImportIsAsynchronousAndListed(t *testing.T) {
 	request.SetBasicAuth("alice", "secret")
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"tracks":4`) ||
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"tracks":4`) || !strings.Contains(response.Body.String(), `"warnings":2`) ||
 		!strings.Contains(response.Body.String(), `"state":"ready"`) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}

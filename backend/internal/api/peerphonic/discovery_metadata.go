@@ -100,6 +100,8 @@ func writeMetadataReceipt(w http.ResponseWriter, receipt services.MetadataReceip
 			}
 		}
 		writeJSON(w, status, receipt)
+	case errors.Is(err, ports.ErrImportRegistration):
+		http.Error(w, ports.ErrImportRegistration.Error(), http.StatusInternalServerError)
 	case errors.Is(err, ports.ErrNotFound):
 		http.Error(w, "search result or offer not found", http.StatusNotFound)
 	case errors.Is(err, ports.ErrForbidden):

@@ -22,6 +22,7 @@ type DiscoveryImport struct {
 	JobID    string                   `json:"jobId,omitempty"`
 	State    domain.SourceImportState `json:"state"`
 	Tracks   int                      `json:"tracks"`
+	Warnings int                      `json:"warnings,omitempty"`
 }
 
 func (m *SearchSessions) ImportPreview(ctx context.Context, actor domain.User, searchID, resultID, offerID, previewID string) (MetadataReceipt, error) {
@@ -75,7 +76,7 @@ func (m *SearchSessions) importSelection(ctx context.Context, s *searchSession, 
 		if result.JobID != "" {
 			state = domain.SourceImportStateScanning
 		}
-		receipt.Import = &DiscoveryImport{SourceID: result.SourceID, JobID: result.JobID, Tracks: result.Tracks, State: state}
+		receipt.Import = &DiscoveryImport{SourceID: result.SourceID, JobID: result.JobID, Tracks: result.Tracks, Warnings: result.Warnings, State: state}
 	case sel.data.MagnetURI != "":
 		if m.importers.URIs == nil {
 			return MetadataReceipt{}, ports.ErrUnsupportedSearch
@@ -84,7 +85,7 @@ func (m *SearchSessions) importSelection(ctx context.Context, s *searchSession, 
 		if err != nil {
 			return MetadataReceipt{}, err
 		}
-		receipt.Import = &DiscoveryImport{SourceID: job.SourceID, JobID: job.ID, Tracks: job.Tracks, State: job.State}
+		receipt.Import = &DiscoveryImport{SourceID: job.SourceID, JobID: job.ID, Tracks: job.Tracks, Warnings: job.Warnings, State: job.State}
 	default:
 		return MetadataReceipt{}, ErrStalePreview
 	}

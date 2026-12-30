@@ -86,6 +86,7 @@ type sourceImportResponse struct {
 	Name      string                   `json:"name,omitempty"`
 	SourceID  string                   `json:"sourceId,omitempty"`
 	Tracks    int                      `json:"tracks"`
+	Warnings  int                      `json:"warnings,omitempty"`
 	State     domain.SourceImportState `json:"state"`
 	Error     string                   `json:"error,omitempty"`
 	CreatedAt string                   `json:"createdAt"`
@@ -741,6 +742,14 @@ func newHandlerWithCatalog(
 			}
 			request.Body = http.MaxBytesReader(writer, request.Body, ports.MaxTorrentMetadataBytes)
 			result, err := torrentImporter.Import(request.Context(), request.Body, "")
+			if errors.Is(err, ports.ErrImportRegistration) {
+				http.Error(writer, ports.ErrImportRegistration.Error(), http.StatusInternalServerError)
+				return
+			}
+			if errors.Is(err, ports.ErrNoAudioFiles) {
+				http.Error(writer, ports.ErrNoAudioFiles.Error(), http.StatusUnprocessableEntity)
+				return
+			}
 			if errors.Is(err, ports.ErrSourceBusy) {
 				http.Error(writer, "another import for this source is in progress", http.StatusConflict)
 				return
@@ -760,11 +769,12 @@ func newHandlerWithCatalog(
 			}
 			writer.WriteHeader(status)
 			_ = json.NewEncoder(writer).Encode(struct {
-				ID     string `json:"id"`
-				Name   string `json:"name"`
-				Tracks int    `json:"tracks"`
-				JobID  string `json:"jobId,omitempty"`
-			}{ID: result.SourceID, Name: result.Name, Tracks: result.Tracks, JobID: result.JobID})
+				ID       string `json:"id"`
+				Name     string `json:"name"`
+				Tracks   int    `json:"tracks"`
+				Warnings int    `json:"warnings,omitempty"`
+				JobID    string `json:"jobId,omitempty"`
+			}{ID: result.SourceID, Name: result.Name, Tracks: result.Tracks, Warnings: result.Warnings, JobID: result.JobID})
 		})
 	}
 	if uriImporter != nil {
@@ -787,6 +797,10 @@ func newHandlerWithCatalog(
 				return
 			}
 			item, err := uriImporter.ImportURI(request.Context(), payload.Magnet, nil)
+			if errors.Is(err, ports.ErrImportRegistration) {
+				http.Error(writer, ports.ErrImportRegistration.Error(), http.StatusInternalServerError)
+				return
+			}
 			if err != nil {
 				http.Error(writer, "invalid magnet URI", http.StatusBadRequest)
 				return
@@ -1115,7 +1129,7 @@ func writeCatalogManagementError(writer http.ResponseWriter, err error) {
 func newSourceImportResponse(item domain.SourceImport) sourceImportResponse {
 	return sourceImportResponse{
 		ID: item.ID, Provider: item.Provider, Name: item.Name, SourceID: item.SourceID,
-		Tracks: item.Tracks, State: item.State, Error: item.Error,
+		Tracks: item.Tracks, Warnings: item.Warnings, State: item.State, Error: item.Error,
 		CreatedAt: item.CreatedAt.Format(time.RFC3339), UpdatedAt: item.UpdatedAt.Format(time.RFC3339),
 	}
 }
