@@ -23,6 +23,7 @@ type DiscoveryConnection struct {
 	Provider       string             `json:"provider"`
 	URL            string             `json:"url"`
 	TimeoutSeconds int                `json:"timeoutSeconds"`
+	Disabled       bool               `json:"disabled,omitempty"`
 	Indexers       []IndexerSelection `json:"indexers,omitempty"`
 }
 

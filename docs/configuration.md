@@ -112,7 +112,8 @@ A first configuration with one external connection can look like this.
   query parameters or fragments. Timeouts range from 1 to 300 seconds.
 - Omit `id` for a new connection. Keep its assigned ID when editing. Omit
   `apiKey` to keep the current key. Changing the endpoint or provider requires
-  a fresh key. Omitting a connection removes it and its stored key.
+  a fresh key. Set `disabled` to `true` to skip searches and checks while keeping
+  the key. Omitting a connection removes it and its stored key.
 - Indexer IDs are scoped to a connection. Lower priorities come first. Use
   `jackettIndexers` for the managed instance. An empty list selects the defaults.
 - Filter settings support `scope` (`music`, `audiobook`, `all`), `collectionKind`,

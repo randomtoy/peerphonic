@@ -178,3 +178,58 @@ func TestSearchFeedbackDoesNotOverwriteNewerChecks(t *testing.T) {
 		t.Fatal("obsolete response affected new status")
 	}
 }
+
+func TestDisabledDiscoveryConnectionRetainsKeyWithoutNetworkAccess(t *testing.T) {
+	ctx := t.Context()
+	actor := domain.User{Permissions: []domain.Permission{domain.PermissionSourcesManage}}
+	key := "secret"
+	var calls atomic.Int32
+	s := newProbeService(t, func(_ context.Context, c ports.DiscoveryConnection, got string, _ bool) ports.DiscoveryStatus {
+		calls.Add(1)
+		if got != key {
+			t.Error("stored key was not reused")
+		}
+		status := unknownStatus(c.ID)
+		status.Server = ports.DiscoveryAvailable
+		return status
+	})
+	connection := ports.DiscoveryConnection{Name: "Music", Provider: "jackett", URL: "https://host/api", TimeoutSeconds: 5}
+	var version int64
+	for _, disabled := range []bool{false, true, false} {
+		connection.Disabled = disabled
+		input := DiscoveryConnectionUpdate{DiscoveryConnection: connection}
+		if connection.ID == "" {
+			input.APIKey = &key
+		}
+		saved, err := s.Update(ctx, actor, DiscoverySettingsUpdate{Version: version, Connections: []DiscoveryConnectionUpdate{input}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		version, connection = saved.Version, saved.Connections[0]
+		settings, err := s.Settings(ctx, actor)
+		if err != nil || settings.Connections[0].Disabled != disabled {
+			t.Fatalf("read settings: %+v, %v", settings, err)
+		}
+		if !disabled {
+			status, err := s.CheckConnection(ctx, actor, connection.ID, false)
+			if err != nil || status.Server != ports.DiscoveryAvailable || len(initialSources(settings)) != 1 {
+				t.Fatalf("enabled: %+v, %v", status, err)
+			}
+			continue
+		}
+		statuses, err := s.Statuses(ctx, actor)
+		if err != nil || statuses[1].Server != ports.DiscoveryDisabled || len(initialSources(settings)) != 0 {
+			t.Fatalf("disabled: %+v, %v", statuses, err)
+		}
+		if _, err := s.CheckConnection(ctx, actor, connection.ID, true); !errors.Is(err, ports.ErrNotFound) {
+			t.Fatalf("disabled check: %v", err)
+		}
+		if _, _, err := s.ResolveConnection(ctx, actor, connection.ID); !errors.Is(err, ports.ErrNotFound) {
+			t.Fatalf("disabled resolve: %v", err)
+		}
+	}
+	s.checks.Close()
+	if calls.Load() != 2 {
+		t.Fatalf("got %d probes, want two", calls.Load())
+	}
+}

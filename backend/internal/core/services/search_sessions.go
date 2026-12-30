@@ -216,7 +216,9 @@ func initialSources(settings DiscoverySettings) []*sessionSource {
 		add(ManagedJackettID, "Jackett", settings.JackettIndexers)
 	}
 	for _, c := range settings.Connections {
-		add(c.ID, c.Name, c.Indexers)
+		if !c.Disabled {
+			add(c.ID, c.Name, c.Indexers)
+		}
 	}
 	return sources
 }

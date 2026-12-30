@@ -167,7 +167,7 @@ func (s *DiscoverySettingsService) resolve(record ports.DiscoverySettingsRecord,
 		}, key, nil
 	}
 	for _, c := range record.Connections {
-		if c.ID == id {
+		if c.ID == id && !c.Disabled {
 			key, err := s.codec.OpenAPIKey(id, c.URL, record.EncryptedKeys[id])
 			if err != nil {
 				return ports.DiscoveryConnection{}, "", fmt.Errorf("open discovery credential: %w", err)

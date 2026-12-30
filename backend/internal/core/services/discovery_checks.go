@@ -59,6 +59,9 @@ func (s *DiscoverySettingsService) refreshChanged(before, after ports.DiscoveryS
 		old[c.ID] = c
 	}
 	for _, c := range after.Connections {
+		if c.Disabled {
+			continue // Cancel any previous check along with removed connections.
+		}
 		if m.entries[c.ID] == nil || !reflect.DeepEqual(old[c.ID], c) || !bytes.Equal(before.EncryptedKeys[c.ID], after.EncryptedKeys[c.ID]) {
 			s.startCheck(after, c.ID)
 		}
@@ -142,6 +145,9 @@ func (s *DiscoverySettingsService) Statuses(ctx context.Context, actor domain.Us
 	out := []ports.DiscoveryStatus{managed}
 	for _, c := range settings.Connections {
 		status, _ := m.cached(c.ID)
+		if c.Disabled {
+			status.Server = ports.DiscoveryDisabled
+		}
 		out = append(out, status)
 	}
 	return out, nil
@@ -162,7 +168,7 @@ func (s *DiscoverySettingsService) CheckConnection(ctx context.Context, actor do
 	}
 	known := id == ManagedJackettID && s.managed != nil
 	for _, c := range record.Connections {
-		if c.ID == id {
+		if c.ID == id && !c.Disabled {
 			known = true
 			break
 		}
