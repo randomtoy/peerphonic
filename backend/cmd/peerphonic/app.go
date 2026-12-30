@@ -276,7 +276,9 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	newCollectionSearch := func(actor domain.User, query domain.CollectionSearchQuery) (*services.CollectionSearch, error) {
 		return services.NewCollectionSearch(discoverySettings, discoveryClient.NewSearch(), actor, query)
 	}
-	searches := services.NewSearchSessions(ctx, newCollectionSearch, previewer, catalog)
+	searches := services.NewSearchSessions(ctx, newCollectionSearch, previewer, catalog, services.DiscoveryImporters{
+		Files: torrentImporter, URIs: magnetImporter,
+	})
 	peerphonic.RegisterDiscoverySearches(mux, searches, userService)
 	peerphonic.RegisterDiscoverySettings(mux, discoverySettings, userService)
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))

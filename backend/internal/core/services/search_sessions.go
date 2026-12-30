@@ -86,6 +86,7 @@ type SearchSessions struct {
 	create    func(domain.User, domain.CollectionSearchQuery) (*CollectionSearch, error)
 	previewer ports.TorrentPreviewer
 	catalog   PreviewCatalog
+	importers DiscoveryImporters
 	slots     chan struct{}
 	mu        sync.Mutex
 	sessions  map[string]*searchSession
@@ -95,11 +96,11 @@ type SearchSessions struct {
 func NewSearchSessions(
 	parent context.Context,
 	create func(domain.User, domain.CollectionSearchQuery) (*CollectionSearch, error),
-	previewer ports.TorrentPreviewer, catalog PreviewCatalog,
+	previewer ports.TorrentPreviewer, catalog PreviewCatalog, importers DiscoveryImporters,
 ) *SearchSessions {
 	ctx, cancel := context.WithCancel(parent)
 	return &SearchSessions{
-		ctx: ctx, cancel: cancel, create: create, previewer: previewer, catalog: catalog,
+		ctx: ctx, cancel: cancel, create: create, previewer: previewer, catalog: catalog, importers: importers,
 		slots: make(chan struct{}, searchParallelism), sessions: make(map[string]*searchSession),
 	}
 }

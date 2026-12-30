@@ -1,0 +1,79 @@
+package services
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+
+	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
+	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
+)
+
+var ErrPreviewUnconfirmed = errors.New("confirm the reviewed offer before importing")
+
+type DiscoveryImporters struct {
+	Files ports.SourceImporter
+	URIs  ports.SourceURIImporter
+}
+
+type DiscoveryImport struct {
+	SourceID string                   `json:"sourceId,omitempty"`
+	JobID    string                   `json:"jobId,omitempty"`
+	State    domain.SourceImportState `json:"state"`
+	Tracks   int                      `json:"tracks"`
+}
+
+func (m *SearchSessions) ImportPreview(ctx context.Context, actor domain.User, searchID, resultID, offerID, previewID string) (MetadataReceipt, error) {
+	return m.metadata(ctx, actor, searchID, resultID, offerID, metadataRequest{action: importPreview, previewID: previewID})
+}
+
+// The session gate covers validation and handoff. No new indexer response
+// or client-supplied payload can replace the bytes reviewed by this user.
+func (m *SearchSessions) importSelection(ctx context.Context, s *searchSession, resultID, offerID, previewID string) (MetadataReceipt, error) {
+	sel := s.prepared
+	if sel.id != offerID || previewID == "" || sel.previewID != previewID {
+		return MetadataReceipt{}, ErrStalePreview
+	}
+	if !sel.confirmed {
+		return MetadataReceipt{}, ErrPreviewUnconfirmed
+	}
+	if err := ctx.Err(); err != nil {
+		return MetadataReceipt{}, err
+	}
+	receipt := MetadataReceipt{
+		ResultID: resultID, OfferID: offerID, PreviewID: previewID, Confirmed: true,
+		ContentKind: sel.contentKind, Kind: "torrent",
+	}
+	if sel.data.MagnetURI != "" {
+		receipt.Kind = "magnet"
+	}
+	switch {
+	case len(sel.data.Torrent) > 0:
+		if sha256.Sum256(sel.data.Torrent) != sel.digest {
+			s.prepared = preparedOffer{}
+			return MetadataReceipt{}, ErrPreviewChanged
+		}
+		if m.importers.Files == nil {
+			return MetadataReceipt{}, ports.ErrUnsupportedSearch
+		}
+		result, err := m.importers.Files.Import(ctx, bytes.NewReader(sel.data.Torrent), sel.contentKind)
+		if err != nil {
+			return MetadataReceipt{}, err
+		}
+		receipt.Import = &DiscoveryImport{SourceID: result.SourceID, Tracks: result.Tracks, State: domain.SourceImportStateReady}
+	case sel.data.MagnetURI != "":
+		if m.importers.URIs == nil {
+			return MetadataReceipt{}, ports.ErrUnsupportedSearch
+		}
+		job, err := m.importers.URIs.ImportURI(ctx, sel.data.MagnetURI, &ports.SourceReview{ContentKind: sel.contentKind, Digest: sel.digest})
+		if err != nil {
+			return MetadataReceipt{}, err
+		}
+		receipt.Import = &DiscoveryImport{SourceID: job.SourceID, JobID: job.ID, Tracks: job.Tracks, State: job.State}
+	default:
+		return MetadataReceipt{}, ErrStalePreview
+	}
+	s.prepared = preparedOffer{}
+	return receipt, nil
+}

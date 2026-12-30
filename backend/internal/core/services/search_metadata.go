@@ -22,6 +22,7 @@ const (
 	previewOffer
 	previewWithPeers
 	confirmPreview
+	importPreview
 )
 
 type metadataRequest struct {
@@ -42,6 +43,7 @@ type preparedOffer struct {
 }
 
 type MetadataReceipt struct {
+	Import      *DiscoveryImport      `json:"import,omitempty"`
 	PreviewID   string                `json:"previewId,omitempty"`
 	ContentKind domain.ContentKind    `json:"contentKind,omitempty"`
 	Confirmed   bool                  `json:"confirmed,omitempty"`
@@ -110,6 +112,11 @@ func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, search
 	}
 	if current.Version != s.settingsVersion {
 		return MetadataReceipt{}, ports.ErrDiscoverySettingsConflict
+	}
+	if request.action == importPreview {
+		// Check the settings before handing off to the importer. Once it
+		// commits a file, an unrelated settings change cannot undo that.
+		return m.importSelection(ctx, s, resultID, offer.ID, request.previewID)
 	}
 	selected := s.prepared
 	receipt, err := m.processSelection(ctx, s.search, current, resultID, offer, kind, request, &selected)
