@@ -33,7 +33,7 @@ func New(base string) *Admin {
 	}}
 }
 
-// The private sidecar uses Jackett's local UI session, not a Torznab key.
+// The private sidecar uses Jackett's local UI session for administration.
 // Only retain its session cookie for the immediately following operation.
 // Never follow the dashboard redirect or forward a Peerphonic cookie.
 func (a *Admin) session(ctx context.Context) (*http.Cookie, error) {
@@ -202,6 +202,11 @@ func (a *Admin) Prepare(ctx context.Context) (string, error) {
 }
 
 func (a *Admin) Configure(ctx context.Context, username, password, captchaText string) error {
+	// Jackett interprets this form value as a request to keep the previous
+	// account's password. Peerphonic always requires fresh credentials.
+	if password == "|||%%PREVJACKPASSWD%%|||" {
+		return ports.ErrTrackerRejected
+	}
 	// Omitted fields keep their sidecar values. RuTracker's ApplyConfiguration
 	// requests an indexer test, so 204 confirms both login and testing.
 	body, err := json.Marshal([]map[string]string{

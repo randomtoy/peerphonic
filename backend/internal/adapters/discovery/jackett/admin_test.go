@@ -143,3 +143,12 @@ func TestNoAdminSessionNeverSubmitsCredentials(t *testing.T) {
 		t.Fatalf("login: %v", err)
 	}
 }
+
+func TestConfigureCannotReuseAnotherAccountsPassword(t *testing.T) {
+	a := sidecar(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("attempted to reuse a saved password")
+	})
+	if err := a.Configure(t.Context(), "new-account", "|||%%PREVJACKPASSWD%%|||", ""); !errors.Is(err, ports.ErrTrackerRejected) {
+		t.Fatalf("unexpected result: %v", err)
+	}
+}
