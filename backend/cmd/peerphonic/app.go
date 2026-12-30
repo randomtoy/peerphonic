@@ -288,9 +288,11 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	peerphonic.RegisterDiscoverySearches(mux, searches, userService)
 	peerphonic.RegisterDiscoverySettings(mux, discoverySettings, userService)
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))
+	playerSessions := peerphonic.NewPlayerSessions(userService, catalog)
+	mux.Handle("/api/v1/player/session", playerSessions)
 	mux.Handle("/rest/", opensubsonic.NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
 		catalog, streaming, artwork, userService, soulseekDiscovery, transcoder, scanManager,
-	))
+	).WithPlayerSessions(playerSessions.User))
 	mux.Handle("/", peerphonic.NewHandlerWithAuthenticatorAndCatalog(
 		cacheStatus, torrentImporter, torrentImporter, torrentManager, torrentProvider, downloadService,
 		userService, userService, soulseekMonitor, soulseekSearch, transferSettings, catalog, libraryCache,

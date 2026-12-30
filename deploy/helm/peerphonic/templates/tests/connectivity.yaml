@@ -23,9 +23,15 @@ spec:
         runAsGroup: 65532
       command: ["sh", "-ec"]
       args:
+        - >-
         {{- if .Values.web.enabled }}
-        - wget -qO- http://{{ include "peerphonic.fullname" . }}-web:{{ .Values.web.service.port }}/ >/dev/null;
+          wget -qO- http://{{ include "peerphonic.fullname" . }}-web:{{ .Values.web.service.port }}/ >/dev/null;
           wget -qO- http://{{ include "peerphonic.fullname" . }}-web:{{ .Values.web.service.port }}/api/v1/health;
         {{- else }}
-        - wget -qO- http://{{ include "peerphonic.fullname" . }}:{{ .Values.peerphonic.service.port }}/api/v1/ready;
+          wget -qO- http://{{ include "peerphonic.fullname" . }}:{{ .Values.peerphonic.service.port }}/api/v1/ready;
+        {{- end }}
+        {{- if .Values.player.enabled }}
+          wget -qO- http://{{ include "peerphonic.playerName" . }}:{{ .Values.player.service.port }}/ >/dev/null;
+          wget -qO- --header="Sec-Fetch-Site: same-origin" --header="X-Peerphonic-Player: 1"
+          http://{{ include "peerphonic.playerName" . }}:{{ .Values.player.service.port }}/api/v1/player/session >/dev/null;
         {{- end }}

@@ -1,0 +1,13 @@
+**
+!player/
+player/*
+!player/package.json
+!player/package-lock.json
+!player/index.html
+!player/tsconfig.json
+!player/vite.config.js
+!deploy/helm/peerphonic/files/player.conf
+!player/public/
+!player/public/**
+!player/src/
+!player/src/**

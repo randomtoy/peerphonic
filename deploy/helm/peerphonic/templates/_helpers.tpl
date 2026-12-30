@@ -33,10 +33,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: backend
 {{- end }}
 
-{{- define "peerphonic.webSelectorLabels" -}}
-app.kubernetes.io/name: {{ include "peerphonic.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: web
+{{- define "peerphonic.playerName" -}}
+{{- printf "%s-player" (include "peerphonic.fullname" . | trunc 56 | trimSuffix "-") -}}
+{{- end }}
+
+{{- define "peerphonic.frontendSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "peerphonic.name" .root }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
 {{- end }}
 
 {{- define "peerphonic.secretName" -}}

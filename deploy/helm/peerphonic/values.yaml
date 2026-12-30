@@ -75,6 +75,37 @@ jackett:
     size: 1Gi
   resources: {}
 
+player:
+  enabled: false
+  replicaCount: 1
+  image:
+    repository: ghcr.io/randomtoy/peerphonic-player
+    tag: ""
+    pullPolicy: IfNotPresent
+  imagePullSecrets: []
+  service:
+    type: ClusterIP
+    port: 80
+  resources: {}
+  podSecurityContext: {}
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 101
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts:
+      - host: player.local
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+
 slskd:
   enabled: true
   image:

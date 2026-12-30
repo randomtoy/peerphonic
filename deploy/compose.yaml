@@ -43,3 +43,14 @@ services:
       peerphonic:
         condition: service_healthy
     restart: unless-stopped
+  player:
+    profiles: ["player"]
+    build:
+      context: ..
+      dockerfile: player/Dockerfile
+    ports:
+      - "${PEERPHONIC_PLAYER_PORT:-8082}:8080"
+    depends_on:
+      peerphonic:
+        condition: service_healthy
+    restart: unless-stopped
