@@ -738,7 +738,7 @@ func newHandlerWithCatalog(
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
 				return
 			}
-			request.Body = http.MaxBytesReader(writer, request.Body, 16<<20)
+			request.Body = http.MaxBytesReader(writer, request.Body, ports.MaxTorrentMetadataBytes)
 			result, err := torrentImporter.Import(request.Context(), request.Body)
 			if errors.Is(err, scanner.ErrScanInProgress) {
 				http.Error(writer, "library scan is already in progress", http.StatusConflict)
