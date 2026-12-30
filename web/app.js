@@ -636,6 +636,7 @@ function renderSources(items) {
     <div class="source-copy">
       <h3>${escapeHTML(item.name || item.id)}</h3>
       <p class="source-meta">
+        ${item.contentKind === "audiobook" ? "<span>Audiobook</span>" : item.contentKind === "music" ? "<span>Music</span>" : ""}
         <span>${item.tracks || 0} tracks</span>
         <span>${item.attached ? "Attached" : "Idle"}</span>
         ${item.paused ? '<span class="tag">Paused</span>' : ""}
@@ -1150,6 +1151,7 @@ const preview = {
   kind: document.querySelector("#preview-kind"),
   feedback: document.querySelector("#preview-feedback"),
   confirm: document.querySelector("#preview-confirm"),
+  importButton: document.querySelector("#preview-import"),
   again: document.querySelector("#preview-again"),
 };
 let previewSelection = null;
@@ -1165,6 +1167,8 @@ function resetPreviewContents() {
   preview.contents.hidden = true;
   preview.contents.replaceChildren();
   preview.type.hidden = preview.feedback.hidden = preview.confirm.hidden = preview.again.hidden = true;
+  preview.importButton.hidden = true;
+  preview.importButton.disabled = false;
   preview.kind.value = "";
   preview.kind.disabled = false;
   preview.feedback.className = "form-message";
@@ -1277,7 +1281,8 @@ async function confirmPreview(selection) {
     if (!receipt.confirmed || receipt.previewId !== previewId) throw new Error("Could not confirm this selection.");
     preview.confirm.hidden = preview.type.hidden = true;
     const type = receipt.contentKind === "audiobook" ? "Audiobook" : "Music";
-    preview.feedback.textContent = `${type} selection confirmed. Nothing has been imported.`;
+    preview.feedback.textContent = `${type} selection confirmed. Import adds all audio tracks to the library.`;
+    preview.importButton.hidden = false;
   } catch (error) {
     if (selection !== previewSelection) return;
     preview.feedback.classList.add("error");
@@ -1291,6 +1296,37 @@ async function confirmPreview(selection) {
     }
   } finally {
     if (selection === previewSelection) preview.close.textContent = "Close";
+  }
+}
+
+async function importPreview(selection) {
+  if (!selection || preview.importButton.hidden || preview.importButton.disabled) return;
+  const { resultId, offerId, previewId, path } = selection;
+  const authorization = state.authorization;
+  preview.importButton.disabled = true;
+  preview.feedback.className = "form-message";
+  preview.feedback.textContent = "Saving metadata and scanning the library…";
+  try {
+    // Closing a preview should not interrupt a submitted library scan.
+    const receipt = await api(`${path}/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resultId, offerId, previewId }),
+    });
+    if (authorization === state.authorization) refresh();
+    if (selection !== previewSelection) return;
+    preview.importButton.hidden = true;
+    const { state: importState, tracks } = receipt.import;
+    preview.feedback.textContent = importState === "ready"
+      ? `Source imported · ${tracks} audio track${tracks === 1 ? "" : "s"}. Audio is fetched on demand.`
+      : "Import started. See Recent magnet imports for progress.";
+  } catch (error) {
+    if (selection !== previewSelection) return;
+    preview.importButton.hidden = true;
+    preview.feedback.classList.add("error");
+    preview.feedback.textContent = error.status === 404 ? "Search expired. Start a new search." :
+      error.status ? error.message : "Import status unknown. Check Sources before trying again.";
+    preview.again.hidden = error.status !== 409;
   }
 }
 
@@ -1311,6 +1347,7 @@ discovery.results.addEventListener("click", (event) => {
 });
 preview.kind.addEventListener("change", () => { preview.confirm.disabled = !preview.kind.value; });
 preview.confirm.addEventListener("click", () => confirmPreview(previewSelection));
+preview.importButton.addEventListener("click", () => importPreview(previewSelection));
 preview.again.addEventListener("click", () => requestPreview(previewSelection, false));
 preview.peers.addEventListener("click", () => requestPreview(previewSelection, true));
 preview.close.addEventListener("click", closePreview);

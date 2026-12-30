@@ -105,8 +105,15 @@ torrent file. Preview leaves the library and media cache unchanged.
 After reviewing the files, select **Confirm selection**. If the indexer
 could not classify the offer, choose **Music** or **Audiobook** first.
 If the metadata changed, select **Preview again** and check the new contents.
-Confirmation lasts for the current search session and does not import files.
-Opening another preview replaces the previous selection.
+Select **Import to library** to save the confirmed metadata and scan all
+supported tracks. Opening another preview before importing replaces the
+previous selection. Closing the dialog after submitting an import leaves
+the scan running.
+
+The source list shows the confirmed content type. Tracks are catalogued
+before playback requests audio. An imported source may have no available
+peers. If a scan is already running, the metadata can be saved before the
+scan starts. Run **Scan now** when the current scan finishes.
 
 Use **Filters** to narrow the current results by content type, collection,
 indexer, format, size, year, author, series, seeders or freeleech. Enter
