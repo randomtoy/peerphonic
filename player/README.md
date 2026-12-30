@@ -1,9 +1,8 @@
 # Peerphonic player
 
-The listener client uses React, TypeScript and Vite. This first slice supports
-sign-in, album browsing, search, favorites, an in-memory queue, and playback
-while browsing. It needs the matching Peerphonic backend. The administration
-dashboard is independent.
+The listener client uses React, TypeScript and Vite. It supports sign-in, album
+browsing, search, favorites, playlists, and a saved playback queue. It needs the
+matching Peerphonic backend. The administration dashboard is independent.
 
 ## Local development
 
@@ -19,7 +18,8 @@ Open the printed localhost URL and sign in with an existing Peerphonic account.
 The development and preview servers proxy player requests to
 `http://127.0.0.1:8080`. Set `PEERPHONIC_BACKEND` before starting either
 server to use a different backend. Run `npm run build` for type checking and
-a production build, then `npm run preview` to inspect it.
+a production build, then `npm run preview` to inspect it. Run `npm test` for
+queue restoration, ordering, and retry tests.
 
 ## Docker Compose
 
@@ -45,6 +45,28 @@ uses a host-only HTTP-only cookie, same-origin requests, and a separate
 Logging out, changing an account, or restarting the backend invalidates
 the corresponding sessions. The dashboard still uses its own authentication.
 
-Favorites are saved per account. Reloading the page clears the playback queue.
+## Playlists and queue
+
+Open **Медиатека → Плейлисты** to create or play a playlist. Use a track’s
+**…** menu to add it to a playlist, play it next, or append it to the queue.
+Owners can rename or delete a playlist, reorder tracks and remove individual
+entries. Other listeners’ public playlists are read-only.
+
+In **Сейчас играет**, use **…** to move or remove upcoming tracks. The list
+button next to shuffle saves the entire queue as a new playlist, including
+played tracks. Editing that playlist leaves the active queue alone.
+
+The backend stores the queue, current song and playback position per account
+through OpenSubsonic. The player saves changes on track selection, queue
+edits, pause, seek, and logout. It also checks for changes every 15 seconds
+and attempts a final save when the page is hidden. An abrupt close or a
+network failure can lose progress since the last successful save.
+
+After login or reload, press Play to resume. Restoring the queue alone never
+requests an audio stream. OpenSubsonic identifies the current track by ID.
+For repeated tracks the browser keeps an optional per-account index hint.
+Without a matching hint, playback resumes at the first matching entry.
+Concurrent clients share the last queue saved on the server.
+
 The browser plays original streams in formats supported by the device.
 See the [design and release checks](../docs/web-player.md) for remaining work.

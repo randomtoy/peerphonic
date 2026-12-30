@@ -1,8 +1,8 @@
 # Peerphonic web player
 
 **Status — First implementation in progress.** The [listener app](../player/README.md)
-supports browser sessions, albums, search, favorites, and playback with an
-in-memory queue. This document describes the full first-release target.
+supports browser sessions, albums, search, favorites, playlists, queue
+editing, and playback resume. This document describes the full first-release target.
 The [web dashboard](../web/README.md) remains the administration UI.
 
 The player is an optional browser client for the same catalog that third-party

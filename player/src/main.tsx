@@ -8,6 +8,12 @@ import {
   Heart,
   Library,
   LogOut,
+  Ellipsis,
+  ListMusic,
+  ListPlus,
+  Plus,
+  Pencil,
+  Trash2,
   Maximize2,
   Minimize2,
   Pause,
@@ -26,9 +32,12 @@ import {
   session,
   SessionExpired,
   type Album,
+  type Playlist,
+  update,
   type Track,
 } from "./api";
 import { usePlayback } from "./usePlayback";
+import { PlaylistDialog, countLabel, type Action } from "./PlaylistDialog";
 import "./style.css";
 
 const brand = (
@@ -122,7 +131,8 @@ function App() {
   );
 }
 
-type View = "library" | "now" | "find" | "favorites" | "album";
+type View =
+  "library" | "now" | "find" | "favorites" | "album" | "playlists" | "playlist";
 
 function Player({ username, exit }: { username: string; exit: () => void }) {
   const [view, setView] = useState<View>("library");
@@ -130,6 +140,10 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
   const [albums, setAlbums] = useState<Album[]>([]);
   const [songs, setSongs] = useState<Track[]>([]);
   const [album, setAlbum] = useState<Album>();
+  const [lists, setLists] = useState<Playlist[]>([]);
+  const [playlist, setPlaylist] = useState<Playlist>();
+  const [action, setAction] = useState<Action>();
+  const [toast, setToast] = useState("");
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -141,7 +155,7 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
   const [liked, setLiked] = useState(new Map<string, boolean>());
   const searchButton = useRef<HTMLButtonElement>(null);
   const previous = useRef<View>("library");
-  const player = usePlayback(() => {
+  const player = usePlayback(username, exit, () => {
     session("GET")
       .then((u) => {
         if (!u) exit();
@@ -156,8 +170,16 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
   const pageSize = 24;
   const pageQuery = view === "find" ? query.trim() : "";
   const albumID = album?.id;
+  const playlistID = playlist?.id;
+  const owner = playlist?.owner === username;
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 2500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   function navigate(next: View) {
     setSolo(false);
+    setToast("");
     setError("");
     setNotice("");
     if (next === "find") {
@@ -181,7 +203,14 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
     async function load() {
       let list: { album?: Album[]; song?: Track[] } | undefined;
       const signal = controller.signal;
-      if (view === "album" && albumID) {
+      if (view === "playlists") {
+        const result = await request("getPlaylists", {}, signal);
+        if (!signal.aborted) setLists(result.playlists?.playlist ?? []);
+      } else if (view === "playlist" && playlistID) {
+        const result = await request("getPlaylist", { id: playlistID }, signal);
+        if (!signal.aborted) setPlaylist(result.playlist);
+        list = { song: result.playlist?.entry };
+      } else if (view === "album" && albumID) {
         list = {
           song: (await request("getAlbum", { id: albumID }, signal)).album
             ?.song,
@@ -232,10 +261,10 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [view, pageQuery, page, albumID, retry]);
+  }, [view, pageQuery, page, albumID, playlistID, retry]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (action || e.key !== "Escape") return;
       if (view === "find") {
         e.preventDefault();
         closeSearch();
@@ -249,7 +278,7 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
     setSaving(true);
     setNotice("");
     try {
-      await request(active ? "unstar" : "star", { id: current.id });
+      await update(username, active ? "unstar" : "star", { id: current.id });
       setLiked((prev) => new Map(prev).set(current.id, !active));
     } catch (err) {
       if (err instanceof SessionExpired) exit();
@@ -260,6 +289,7 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
   }
   async function logout() {
     try {
+      await player.beforeLogout();
       await session("DELETE");
       exit();
     } catch {
@@ -268,21 +298,38 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
   }
   function rows(tracks: Track[], offset = 0) {
     return tracks.slice(offset).map((t, n) => (
-      <button
-        className="row"
-        key={t.id}
-        onClick={() => {
-          player.select(tracks, n + offset);
-          navigate("now");
-        }}
-      >
-        <Cover id={t.coverArt} />
-        <span>
-          <b>{t.title}</b>
-          <small>{t.artist}</small>
-        </span>
-        <span className="time">{t.duration ? time(t.duration) : "—"}</span>
-      </button>
+      <div className="track-line" key={t.id + ":" + (n + offset)}>
+        <button
+          className="row"
+          onClick={() => {
+            player.select(tracks, n + offset);
+            navigate("now");
+          }}
+        >
+          <Cover id={t.coverArt} />
+          <span>
+            <b>{t.title}</b>
+            <small>{t.artist}</small>
+          </span>
+          <span className="time">{t.duration ? time(t.duration) : "—"}</span>
+        </button>
+        <button
+          aria-label={"Действия · " + t.title}
+          onClick={() =>
+            setAction({
+              kind: "track",
+              track: t,
+              queueIndex: now ? n + offset : undefined,
+              remove:
+                view === "playlist" && owner && playlist
+                  ? { playlist, index: n }
+                  : undefined,
+            })
+          }
+        >
+          <Ellipsis />
+        </button>
+      </div>
     ));
   }
   return (
@@ -347,6 +394,41 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
           </button>
         </div>
       </header>
+      {action && (
+        <PlaylistDialog
+          action={action}
+          username={username}
+          index={index}
+          length={queue.length}
+          enqueue={player.enqueue}
+          move={player.move}
+          close={() => setAction(undefined)}
+          exit={exit}
+          done={(message, changed, open) => {
+            setAction(undefined);
+            if (open === null) {
+              setPlaylist(undefined);
+              navigate("playlists");
+            } else if (open) {
+              setPlaylist(open);
+              navigate("playlist");
+            }
+            setToast(message);
+            if (
+              changed &&
+              (view === "playlists" ||
+                (view === "playlist" && changed === playlistID))
+            )
+              setRetry((n) => n + 1);
+          }}
+        />
+      )}
+      {toast && (
+        <div role="status" className="toast">
+          {toast}
+        </div>
+      )}
+      {player.syncError && <p role="alert">{player.syncError}</p>}
       {notice && <p role="alert">{notice}</p>}
       {now ? (
         <div className="stage">
@@ -363,6 +445,13 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
               </div>
               <button
                 className="glass"
+                aria-label="Действия с текущим треком"
+                onClick={() => setAction({ kind: "track", track: current })}
+              >
+                <Ellipsis />
+              </button>
+              <button
+                className="glass"
                 aria-label="В избранное"
                 aria-pressed={active}
                 disabled={saving}
@@ -376,6 +465,14 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
             <section className="list">
               <div className="sectiontop">
                 <h2>Дальше в очереди</h2>
+                <button
+                  className="glass"
+                  aria-label="Сохранить очередь как плейлист"
+                  title="Сохранить очередь как плейлист"
+                  onClick={() => setAction({ kind: "create", tracks: queue })}
+                >
+                  <ListPlus />
+                </button>
                 <button
                   className="glass"
                   aria-label="Перемешать очередь"
@@ -415,19 +512,54 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
               {view !== "library" && (
                 <button
                   className="glass"
-                  aria-label="К альбомам"
-                  onClick={() => navigate("library")}
+                  aria-label={
+                    view === "playlist" ? "К плейлистам" : "К альбомам"
+                  }
+                  onClick={() =>
+                    navigate(view === "playlist" ? "playlists" : "library")
+                  }
                 >
                   <ChevronLeft />
                 </button>
               )}
               <h1>
-                {view === "album"
-                  ? album?.name
-                  : view === "favorites"
-                    ? "Избранное"
-                    : "Недавно добавлено"}
+                {view === "playlists"
+                  ? "Плейлисты"
+                  : view === "playlist"
+                    ? playlist?.name
+                    : view === "album"
+                      ? album?.name
+                      : view === "favorites"
+                        ? "Избранное"
+                        : "Недавно добавлено"}
               </h1>
+              {view === "playlists" && (
+                <button
+                  className="glass"
+                  aria-label="Создать плейлист"
+                  onClick={() => setAction({ kind: "create", tracks: [] })}
+                >
+                  <Plus />
+                </button>
+              )}
+              {view === "playlist" && owner && playlist && (
+                <>
+                  <button
+                    className="glass"
+                    aria-label="Переименовать плейлист"
+                    onClick={() => setAction({ kind: "rename", playlist })}
+                  >
+                    <Pencil />
+                  </button>
+                  <button
+                    className="glass"
+                    aria-label="Удалить плейлист"
+                    onClick={() => setAction({ kind: "delete", playlist })}
+                  >
+                    <Trash2 />
+                  </button>
+                </>
+              )}
               {view === "library" && (
                 <button
                   className="glass"
@@ -438,6 +570,15 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
                 </button>
               )}
             </div>
+          )}
+          {view === "library" && (
+            <button
+              className="glass text library-lists"
+              onClick={() => navigate("playlists")}
+            >
+              <ListMusic />
+              Плейлисты
+            </button>
           )}
           {loading ? (
             <p role="status">Загрузка…</p>
@@ -453,21 +594,57 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
             </div>
           ) : (
             <>
-              {view === "album" && songs.length > 0 && (
-                <button
-                  className="glass text"
-                  onClick={() => {
-                    player.select(songs, 0);
-                    navigate("now");
-                  }}
-                >
-                  <Play />
-                  Слушать альбом
-                </button>
+              {view === "playlists" && (
+                <>
+                  {!lists.length && (
+                    <p>
+                      Пока нет плейлистов. Нажмите «+», чтобы создать первый.
+                    </p>
+                  )}
+                  <div className="albums playlists">
+                    {lists.map((p, i) => (
+                      <button
+                        key={p.id}
+                        className="album"
+                        onClick={() => {
+                          setPlaylist(p);
+                          navigate("playlist");
+                        }}
+                      >
+                        <span
+                          className={"placeholder list-art tone-" + (i % 4)}
+                        >
+                          <ListMusic />
+                        </span>
+                        <b>{p.name}</b>
+                        <small>
+                          {countLabel(p.songCount)}
+                          {p.owner !== username ? " · " + p.owner : ""}
+                        </small>
+                      </button>
+                    ))}
+                  </div>
+                </>
               )}
+              {(view === "album" || view === "playlist") &&
+                songs.length > 0 && (
+                  <button
+                    className="glass text"
+                    onClick={() => {
+                      player.select(songs, 0);
+                      navigate("now");
+                    }}
+                  >
+                    <Play />
+                    {view === "playlist"
+                      ? "Слушать плейлист"
+                      : "Слушать альбом"}
+                  </button>
+                )}
               {view === "find" && !pageQuery ? (
                 <p>Начните вводить название или имя исполнителя.</p>
               ) : (
+                view !== "playlists" &&
                 !songs.length &&
                 !albums.length && (
                   <p>
@@ -475,11 +652,19 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
                       ? page
                         ? "Больше альбомов нет."
                         : "В медиатеке пока нет альбомов."
-                      : view === "favorites"
-                        ? "В избранном пока пусто."
-                        : "Ничего не найдено."}
+                      : view === "playlist"
+                        ? "Плейлист пуст. Откройте меню трека и выберите «Добавить в плейлист»."
+                        : view === "favorites"
+                          ? "В избранном пока пусто."
+                          : "Ничего не найдено."}
                   </p>
                 )
+              )}
+              {view === "playlist" && owner && !songs.length && (
+                <button className="glass text" onClick={() => navigate("find")}>
+                  <Search />
+                  Найти треки
+                </button>
               )}
               {songs.length > 0 && <div className="songs">{rows(songs)}</div>}
               <div className="albums">

@@ -59,6 +59,8 @@ jobs:
           node-version: "24"
       - name: Check dashboard JavaScript
         run: node --check web/app.js
+      - name: Test player queue
+        run: npm test --prefix player
       - name: Set up Helm
         uses: azure/setup-helm@v5.0.1
         with:

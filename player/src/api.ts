@@ -15,6 +15,20 @@ export type Album = {
   songCount: number;
   song?: Track[];
 };
+export type Playlist = {
+  id: string;
+  name: string;
+  owner: string;
+  songCount: number;
+  duration: number;
+  entry?: Track[];
+};
+export type PlayQueue = {
+  entry: Track[];
+  current?: string;
+  position?: number;
+  changedBy?: string;
+};
 type Library = { album?: Album[]; song?: Track[] };
 type ResponseData = {
   status: string;
@@ -22,6 +36,9 @@ type ResponseData = {
   album?: Album;
   searchResult3?: Library;
   starred2?: Library;
+  playlists?: { playlist: Playlist[] };
+  playlist?: Playlist;
+  playQueue?: PlayQueue;
 };
 
 const headers = { "X-Peerphonic-Player": "1" };
@@ -56,21 +73,59 @@ export function media(endpoint: "stream" | "getCoverArt", id: string) {
   );
 }
 
-export async function request(
-  endpoint: string,
+type Read =
+  | "getAlbumList2"
+  | "getAlbum"
+  | "search3"
+  | "getStarred2"
+  | "getPlaylists"
+  | "getPlaylist"
+  | "getPlayQueue";
+type Write =
+  | "star"
+  | "unstar"
+  | "createPlaylist"
+  | "updatePlaylist"
+  | "deletePlaylist"
+  | "savePlayQueue";
+const client = { f: "json", c: "peerphonic-player", v: "1.16.1" };
+
+export function request(
+  endpoint: Read,
   params: Record<string, string> = {},
   signal?: AbortSignal,
 ) {
-  const query = new URLSearchParams({
-    ...params,
-    f: "json",
-    c: "peerphonic-player",
-    v: "1.16.1",
+  return send(endpoint, new URLSearchParams({ ...client, ...params }), {
+    signal,
   });
+}
+
+export function update(
+  playerUser: string,
+  endpoint: Write,
+  params: Record<string, string | string[]>,
+  keepalive = false,
+) {
+  const body = new URLSearchParams({ playerUser });
+  for (const [key, value] of Object.entries(params)) {
+    for (const item of Array.isArray(value) ? value : [value])
+      body.append(key, item);
+  }
+  return send(endpoint, new URLSearchParams(client), {
+    method: "POST",
+    body,
+    keepalive: keepalive && body.toString().length < 64000,
+  });
+}
+
+async function send(
+  endpoint: Read | Write,
+  query: URLSearchParams,
+  options: RequestInit,
+) {
   const response = await fetch("/rest/" + endpoint + "?" + query, {
     headers,
-    signal,
-    method: endpoint === "star" || endpoint === "unstar" ? "POST" : "GET",
+    ...options,
   });
   if (response.status === 401) throw new SessionExpired();
   if (!response.ok) throw new Error("Ошибка сервера");
