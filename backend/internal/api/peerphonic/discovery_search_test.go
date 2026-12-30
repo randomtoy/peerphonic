@@ -47,7 +47,7 @@ func TestDiscoveryRequiresSourceManagement(t *testing.T) {
 		{"GET", settings}, {"PUT", settings}, {"GET", settings + "/status"}, {"POST", settings + "/check"},
 		{"GET", tracker}, {"POST", tracker + "/setup"}, {"PUT", tracker},
 		{"POST", searches}, {"GET", search}, {"DELETE", search}, {"POST", search + "/more"},
-		{"GET", "/api/v1/imports"}, {"GET", "/api/v1/torrents"}, {"POST", "/api/v1/torrents"}, {"POST", "/api/v1/torrents/magnet"},
+		{"GET", "/api/v1/imports"}, {"POST", "/api/v1/imports/job/retry"}, {"GET", "/api/v1/torrents"}, {"POST", "/api/v1/torrents"}, {"POST", "/api/v1/torrents/magnet"},
 		{"POST", search + "/metadata"}, {"POST", search + "/preview"}, {"POST", search + "/confirm"}, {"POST", search + "/import"},
 	} {
 		for _, authenticated := range []bool{false, true} {

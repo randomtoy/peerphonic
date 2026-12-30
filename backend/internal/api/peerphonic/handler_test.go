@@ -198,6 +198,19 @@ func (s *uriImporterStub) ImportURI(_ context.Context, uri string, _ *ports.Sour
 	}, nil
 }
 
+func (s *uriImporterStub) RetrySourceImport(_ context.Context, id string, updatedAt time.Time, from domain.SourceImportState) (domain.SourceImport, error) {
+	for _, job := range s.items {
+		if job.ID == id {
+			if !job.UpdatedAt.Equal(updatedAt) || job.RetryFrom != from {
+				return domain.SourceImport{}, ports.ErrImportChanged
+			}
+			job.State, job.RetryFrom = from, ""
+			return job, nil
+		}
+	}
+	return domain.SourceImport{}, ports.ErrNotFound
+}
+
 func (s *uriImporterStub) SourceImports(context.Context) ([]domain.SourceImport, error) {
 	return s.items, nil
 }
@@ -695,6 +708,44 @@ func TestMagnetImportIsAsynchronousAndListed(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"tracks":4`) || !strings.Contains(response.Body.String(), `"warnings":2`) ||
 		!strings.Contains(response.Body.String(), `"state":"ready"`) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+}
+
+func TestRetryImportUsesListedAttempt(t *testing.T) {
+	importer := &uriImporterStub{items: []domain.SourceImport{{
+		ID: "job", State: domain.SourceImportStateFailed, RetryFrom: domain.SourceImportStateScanning,
+		UpdatedAt: time.Unix(1, 123).UTC(),
+	}}}
+	handler := NewHandler(nil, nil, importer, nil, nil, nil, "alice", "secret")
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/v1/imports"+path, strings.NewReader(body))
+		req.SetBasicAuth("alice", "secret")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	list := call("GET", "", "")
+	var jobs sourceImportsResponse
+	if err := json.Unmarshal(list.Body.Bytes(), &jobs); err != nil || len(jobs.Imports) != 1 {
+		t.Fatal(list.Body.String())
+	}
+	job := jobs.Imports[0]
+	body := fmt.Sprintf(`{"updatedAt":%q,"retryFrom":%q}`, job.UpdatedAt, job.RetryFrom)
+	for _, test := range []struct {
+		path, body string
+		want       int
+	}{
+		{"/job/retry", "{}", 400},
+		{"/job/retry", strings.Replace(body, "{", `{"uri":"external",`, 1), 400},
+		{"/job/retry", strings.Replace(body, "scanning", "fetching_metadata", 1), 409},
+		{"/missing/retry", body, 404},
+		{"/job/retry", body, 202},
+	} {
+		w := call("POST", test.path, test.body)
+		if w.Code != test.want || w.Header().Get("Cache-Control") != "no-store" ||
+			(test.want == 202 && !strings.Contains(w.Body.String(), `"state":"scanning"`)) {
+			t.Fatalf("%s %s: %d %s", test.path, test.body, w.Code, w.Body)
+		}
 	}
 }
 

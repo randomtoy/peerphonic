@@ -81,6 +81,7 @@ type managedSourcesResponse struct {
 }
 
 type sourceImportResponse struct {
+	RetryFrom domain.SourceImportState `json:"retryFrom,omitempty"`
 	ID        string                   `json:"id"`
 	Provider  string                   `json:"provider"`
 	Name      string                   `json:"name,omitempty"`
@@ -260,7 +261,7 @@ type cachePrefetchRequest struct {
 func NewHandler(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -280,7 +281,7 @@ func NewHandler(
 func NewHandlerWithAuthenticator(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -304,7 +305,7 @@ func NewHandlerWithAuthenticator(
 func NewHandlerWithAuthenticatorAndCatalog(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -330,7 +331,7 @@ func NewHandlerWithAuthenticatorAndCatalog(
 func newHandler(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -350,7 +351,7 @@ func newHandler(
 func newHandlerWithCatalog(
 	cache cacheStatus,
 	torrentImporter ports.SourceImporter,
-	uriImporter ports.SourceURIImporter,
+	uriImporter ports.SourceImportManager,
 	sources ports.SourceManager,
 	transfers ports.SourceTransferMonitor,
 	downloads ports.TrackDownloadMonitor,
@@ -811,6 +812,36 @@ func newHandlerWithCatalog(
 			writer.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(writer).Encode(newSourceImportResponse(item))
 		})
+		mux.HandleFunc("POST /api/v1/imports/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if _, ok := requirePermission(w, r, authenticator, domain.PermissionSourcesManage); !ok {
+				return
+			}
+			var input struct {
+				UpdatedAt time.Time                `json:"updatedAt"`
+				RetryFrom domain.SourceImportState `json:"retryFrom"`
+			}
+			if !decodeJSONRequest(w, r, 1024, &input) {
+				return
+			}
+			if r.URL.RawQuery != "" || input.UpdatedAt.IsZero() || (input.RetryFrom != domain.SourceImportStateScanning && input.RetryFrom != domain.SourceImportStateFetching) {
+				http.Error(w, "expected updatedAt and retryFrom from a failed import", http.StatusBadRequest)
+				return
+			}
+			job, err := uriImporter.RetrySourceImport(r.Context(), r.PathValue("id"), input.UpdatedAt, input.RetryFrom)
+			switch {
+			case errors.Is(err, ports.ErrNotFound):
+				http.Error(w, "import not found", http.StatusNotFound)
+			case errors.Is(err, ports.ErrImportChanged):
+				http.Error(w, ports.ErrImportChanged.Error(), http.StatusConflict)
+			case errors.Is(err, ports.ErrMetadataMismatch):
+				http.Error(w, "saved metadata is missing or changed, preview the offer or submit the source again", http.StatusConflict)
+			case err != nil:
+				http.Error(w, "could not retry import", http.StatusInternalServerError)
+			default:
+				writeJSON(w, http.StatusAccepted, newSourceImportResponse(job))
+			}
+		})
 		mux.HandleFunc("GET /api/v1/imports", func(writer http.ResponseWriter, request *http.Request) {
 			writer.Header().Set("Cache-Control", "no-store")
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
@@ -1134,7 +1165,7 @@ func newSourceImportResponse(item domain.SourceImport) sourceImportResponse {
 	return sourceImportResponse{
 		ID: item.ID, Provider: item.Provider, Name: item.Name, SourceID: item.SourceID,
 		Tracks: item.Tracks, Warnings: item.Warnings, State: item.State, Error: item.Error,
-		CreatedAt: item.CreatedAt.Format(time.RFC3339), UpdatedAt: item.UpdatedAt.Format(time.RFC3339),
+		RetryFrom: item.RetryFrom, CreatedAt: item.CreatedAt.Format(time.RFC3339), UpdatedAt: item.UpdatedAt.Format(time.RFC3339Nano),
 	}
 }
 

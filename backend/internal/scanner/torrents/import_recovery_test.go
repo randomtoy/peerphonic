@@ -3,6 +3,7 @@ package torrents
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -247,5 +248,84 @@ func TestResumedImportPreservesLocalTrackAndUserData(t *testing.T) {
 	}
 	if stars, err := catalog.MediaAnnotations(ctx, "alice"); err != nil || len(stars) != 1 || stars[0].Media.ID != track.ID || stars[0].StarredAt.IsZero() {
 		t.Fatalf("favorites: %+v %v", stars, err)
+	}
+}
+
+func TestRetryFailedScanAfterRestartChecksSavedMetadata(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	data, _ := magnetFixture(t)
+	first := testImporterWithCatalog(t, root, &scanControllerStub{}, unavailableRegistry{})
+	if _, err := first.Import(ctx, bytes.NewReader(data), domain.ContentMusic); !errors.Is(err, ports.ErrImportRegistration) {
+		t.Fatalf("initial import: %v", err)
+	}
+	first.Close()
+	scans := &busyScanner{}
+	m := testImporter(t, root, scans)
+	job := waitForImportState(t, m, domain.SourceImportStateFailed)
+	if job.RetryFrom != domain.SourceImportStateScanning {
+		t.Fatalf("expected a scan retry: %+v", job)
+	}
+	retry := func() (domain.SourceImport, error) {
+		return m.RetrySourceImport(ctx, job.ID, job.UpdatedAt, job.RetryFrom)
+	}
+	if _, err := m.RetrySourceImport(ctx, job.ID, job.UpdatedAt.Add(-time.Second), job.RetryFrom); !errors.Is(err, ports.ErrImportChanged) {
+		t.Fatalf("stale retry: %v", err)
+	}
+	for suffix, valid := range map[string][]byte{".torrent": data, ".kind": []byte("music")} {
+		path := filepath.Join(root, job.ID+suffix)
+		if err := os.WriteFile(path, []byte("changed"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := retry(); !errors.Is(err, ports.ErrMetadataMismatch) {
+			t.Fatalf("changed %s: %v", suffix, err)
+		}
+		if err := os.WriteFile(path, valid, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started, err := retry()
+	if err != nil || started.State != job.RetryFrom || started.Error != "" || started.ID != job.ID {
+		t.Fatalf("retry: %+v, %v", started, err)
+	}
+	if _, err := retry(); !errors.Is(err, ports.ErrImportChanged) {
+		t.Fatalf("duplicate retry: %v", err)
+	}
+	ready := waitForImportState(t, m, domain.SourceImportStateReady)
+	if ready.RetryFrom != "" || ready.Error != "" || scans.calls.Load() != 1 {
+		t.Fatalf("unexpected result: %+v, scans %d", ready, scans.calls.Load())
+	}
+}
+
+func TestRetryReviewedMagnetRequiresExplicitFetch(t *testing.T) {
+	ctx := t.Context()
+	data, uri := magnetFixture(t)
+	root := t.TempDir()
+	first, err := NewImporter(ctx, root, nil, &magnetFetcherStub{contents: []byte("invalid")}, &scanControllerStub{}, registeredSources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(first.Close)
+	review := &ports.SourceReview{ContentKind: domain.ContentAudiobook, Digest: sha256.Sum256(data)}
+	if _, err := first.ImportURI(ctx, uri, review); err != nil {
+		t.Fatal(err)
+	}
+	job := waitForImportState(t, first, domain.SourceImportStateFailed)
+	first.Close()
+	m, err := NewImporter(ctx, root, nil, &magnetFetcherStub{contents: data}, &scanControllerStub{}, registeredSources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	if _, err := m.RetrySourceImport(ctx, job.ID, job.UpdatedAt, domain.SourceImportStateScanning); !errors.Is(err, ports.ErrImportChanged) {
+		t.Fatalf("unexpected fetch on scan: %v", err)
+	}
+	if item, err := m.RetrySourceImport(ctx, job.ID, job.UpdatedAt, job.RetryFrom); err != nil || item.State != domain.SourceImportStateFetching {
+		t.Fatalf("retry: %+v, %v", item, err)
+	}
+	waitForImportState(t, m, domain.SourceImportStateReady)
+	kind, err := os.ReadFile(filepath.Join(root, job.ID+".kind"))
+	if err != nil || string(kind) != "audiobook" {
+		t.Fatalf("lost review: %q, %v", kind, err)
 	}
 }

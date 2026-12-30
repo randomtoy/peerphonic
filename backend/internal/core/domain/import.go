@@ -24,4 +24,6 @@ type SourceImport struct {
 	Error     string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// RetryFrom is derived from the available metadata when listing failed jobs.
+	RetryFrom SourceImportState `json:"-"`
 }

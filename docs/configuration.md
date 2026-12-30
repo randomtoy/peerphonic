@@ -413,6 +413,14 @@ states.
 | `ready` | The catalog contains a source for every supported audio file. |
 | `failed` | The job could not finish. See the sanitized `error` field. |
 
+To retry a failed job, POST its exact `updatedAt` and `retryFrom` values
+as JSON to `/api/v1/imports/{id}/retry` with `sources.manage`. A `scanning`
+retry checks the saved metadata and content type before rescanning.
+A `fetching_metadata` retry contacts peers again and requires explicit
+confirmation in the dashboard. HTTP 202 returns the resumed job. HTTP 409
+indicates a stale attempt or missing or changed metadata. Refresh the job
+list or review the source again. Never send a URL, file or magnet to retry.
+
 Peerphonic checks the provider and file key for each audio file, including
 different formats of the same song. A local copy cannot satisfy this check.
 An import fails if the scanner skips the selected torrent, a source is

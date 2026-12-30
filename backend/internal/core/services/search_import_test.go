@@ -30,9 +30,6 @@ func (r *importRecorder) ImportURI(_ context.Context, uri string, review *ports.
 	r.uri, r.review = uri, review
 	return domain.SourceImport{ID: "job", State: domain.SourceImportStateFetching}, nil
 }
-func (*importRecorder) SourceImports(context.Context) ([]domain.SourceImport, error) {
-	panic("unexpected job listing")
-}
 
 func TestImportUsesOnlyConfirmedMetadata(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

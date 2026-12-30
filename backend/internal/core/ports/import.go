@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 )
@@ -31,7 +32,14 @@ type SourceReview struct {
 	Digest      [32]byte           `json:"digest"`
 }
 
+var ErrImportChanged = errors.New("import changed, refresh its status")
+
 type SourceURIImporter interface {
 	ImportURI(ctx context.Context, uri string, review *SourceReview) (domain.SourceImport, error)
+}
+
+type SourceImportManager interface {
+	SourceURIImporter
+	RetrySourceImport(ctx context.Context, id string, updatedAt time.Time, from domain.SourceImportState) (domain.SourceImport, error)
 	SourceImports(ctx context.Context) ([]domain.SourceImport, error)
 }

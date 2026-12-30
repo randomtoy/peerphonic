@@ -163,7 +163,9 @@ func (m *Importer) SourceImports(ctx context.Context) ([]domain.SourceImport, er
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		result = append(result, record.Import)
+		item := record.Import
+		item.RetryFrom = record.retryFrom()
+		result = append(result, item)
 	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].UpdatedAt.Equal(result[j].UpdatedAt) {
@@ -172,6 +174,68 @@ func (m *Importer) SourceImports(ctx context.Context) ([]domain.SourceImport, er
 		return result[i].UpdatedAt.After(result[j].UpdatedAt)
 	})
 	return result, nil
+}
+
+func (r importRecord) retryFrom() domain.SourceImportState {
+	if r.Import.State != domain.SourceImportStateFailed {
+		return ""
+	}
+	if r.File != nil {
+		return domain.SourceImportStateScanning
+	}
+	if r.URI != "" {
+		return domain.SourceImportStateFetching
+	}
+	return ""
+}
+
+// RetrySourceImport resumes the failed attempt the caller reviewed. A scan
+// must never silently turn into another peer request for the same source.
+func (m *Importer) RetrySourceImport(ctx context.Context, id string, updatedAt time.Time, from domain.SourceImportState) (domain.SourceImport, error) {
+	var empty domain.SourceImport
+	m.mu.Lock()
+	record, ok := m.jobs[id]
+	m.mu.Unlock()
+	if !ok {
+		return empty, ports.ErrNotFound
+	}
+	if from == "" || from != record.retryFrom() || !record.Import.UpdatedAt.Equal(updatedAt) {
+		return empty, ports.ErrImportChanged
+	}
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	if from == domain.SourceImportStateScanning {
+		// Failed records loaded from disk have no in-memory source keys.
+		if err := m.reconcileSaved(&record); err != nil {
+			return empty, fmt.Errorf("%w: %w", ports.ErrMetadataMismatch, err)
+		}
+		if err := m.verifyKind(record); err != nil {
+			return empty, fmt.Errorf("%w: %w", ports.ErrMetadataMismatch, err)
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	if err := m.ctx.Err(); err != nil {
+		return empty, err
+	}
+	current, ok := m.jobs[id]
+	if !ok || !current.Import.UpdatedAt.Equal(updatedAt) || current.retryFrom() != from {
+		return empty, ports.ErrImportChanged
+	}
+	record.Import.State = from
+	record.Import.Error = ""
+	record.Import.Warnings = 0
+	record.Import.UpdatedAt = time.Now().UTC()
+	if err := m.storeLocked(record); err != nil {
+		return empty, err
+	}
+	m.startLocked(record)
+	return record.Import, nil
 }
 
 func (m *Importer) Close() {
