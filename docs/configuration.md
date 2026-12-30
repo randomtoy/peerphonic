@@ -156,9 +156,16 @@ Searches use configured connections and leave the library and downloads unchange
   `searchId` and a polling URL in `Location`.
 - `GET /api/v1/discovery/searches/{searchId}?offset=0&limit=50` returns the
   current page, total count and per-indexer progress in `sources`. Poll once
-  per second while `state` is `running`. Terminal states are `completed`,
+  per second while `state` is `running`. Stop polling on `completed`,
   `failed` and `cancelled`. Check individual source failures even if the
   search completed. Paging reads existing results without contacting indexers.
+- `POST /api/v1/discovery/searches/{searchId}/more` requests the next batch
+  from every source with `hasMore`. Wait for the current batch to finish and
+  send its number, for example `{"batch":1}`. HTTP 202 returns the new batch
+  number and the same polling URL. Resume polling with the same filters.
+  A duplicate, stale, cancelled or exhausted request returns HTTP 409.
+  Refresh the session before trying again. A transient failure can leave a
+  source eligible for an explicit retry at its previous position.
 - `DELETE /api/v1/discovery/searches/{searchId}` cancels outstanding work
   and returns HTTP 204. Completed results remain readable until expiry.
 
@@ -169,16 +176,25 @@ one nonempty text field and at most 512 characters across the fields.
 Changing scope starts a new session.
 
 Peerphonic runs up to four indexer jobs at once and requests up to 100 results
-per indexer. A page contains up to 50 results. Sessions are private to the
+per indexer per batch. A page contains up to 50 results. Sessions are private to the
 user who started them and expire after 30 minutes or on restart. Requests
 for another user's session or an expired ID return HTTP 404. When running
 multiple replicas, route each session's requests to the same instance.
 
 #### Filtering and sorting results
 
-Use query parameters on the polling URL. The server filters the current batch,
-sorts it, then applies `offset` and `limit`. The response's `total` counts
-matching collections. Source counts still describe the original batch.
+Use query parameters on the polling URL. The server filters and sorts all
+received results before applying `offset` and `limit`. The response's `total`
+counts matching collections. Source counts are cumulative before filtering.
+
+Listings with the same verified info hash share a temporary collection ID
+and retain separate offers. Titles alone cannot establish identity.
+Conflicting classifications remain unknown. Sorting uses the highest seeder
+count among matching offers. Counts from different offers are never added.
+
+Pass `anchorId` with the selected collection ID to follow it across changes
+in result order. If it still matches, the server returns the page containing
+that ID and its starting `offset`. Omit the anchor for explicit navigation.
 
 | Parameter | Meaning |
 | --- | --- |

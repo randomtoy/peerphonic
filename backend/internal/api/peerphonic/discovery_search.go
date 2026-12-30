@@ -26,6 +26,20 @@ func RegisterDiscoverySearches(mux *http.ServeMux, searches *services.SearchSess
 		var err error
 		switch r.Method {
 		case http.MethodPost:
+			if id != "" {
+				var input struct {
+					Batch uint64 `json:"batch"`
+				}
+				if !decodeJSONRequest(w, r, 1024, &input) {
+					return
+				}
+				if input.Batch == 0 {
+					http.Error(w, "current batch required", http.StatusBadRequest)
+					return
+				}
+				snapshot, err = searches.LoadMore(actor, id, input.Batch)
+				break
+			}
 			var query domain.CollectionSearchQuery
 			if !decodeJSONRequest(w, r, 16<<10, &query) {
 				return
@@ -42,6 +56,8 @@ func RegisterDiscoverySearches(mux *http.ServeMux, searches *services.SearchSess
 			snapshot, err = searches.Poll(actor, id, options)
 		}
 		switch {
+		case errors.Is(err, services.ErrSearchBatchConflict):
+			http.Error(w, "no next batch available, refresh the search", http.StatusConflict)
 		case errors.Is(err, services.ErrInvalidSearchOptions):
 			http.Error(w, "invalid search parameters", http.StatusBadRequest)
 		case errors.Is(err, domain.ErrInvalidCollectionQuery):
@@ -68,6 +84,7 @@ func RegisterDiscoverySearches(mux *http.ServeMux, searches *services.SearchSess
 	}
 	routes := http.NewServeMux()
 	routes.HandleFunc("POST "+endpoint, handler)
+	routes.HandleFunc("POST "+endpoint+"/{searchId}/more", handler)
 	routes.HandleFunc("GET "+endpoint+"/{searchId}", handler)
 	routes.HandleFunc("DELETE "+endpoint+"/{searchId}", handler)
 	mux.Handle(endpoint, routes)
@@ -90,6 +107,8 @@ func parseSearchOptions(raw string) (services.SearchOptions, error) {
 			return o, services.ErrInvalidSearchOptions
 		}
 		switch key {
+		case "anchorId":
+			o.AnchorID = value
 		case "limit":
 			o.Limit, err = strconv.Atoi(value)
 		case "offset":
@@ -143,6 +162,8 @@ func parseSearchOptions(raw string) (services.SearchOptions, error) {
 }
 
 type discoverySearchResponse struct {
+	Batch     uint64                       `json:"batch"`
+	Offset    int                          `json:"offset"`
 	Defaults  ports.DiscoveryFilters       `json:"defaults"`
 	SearchID  string                       `json:"searchId"`
 	Scope     domain.CollectionSearchScope `json:"scope"`
@@ -182,7 +203,7 @@ type offerResponse struct {
 
 func searchResponse(s services.SearchSnapshot) discoverySearchResponse {
 	view := discoverySearchResponse{
-		Defaults: s.Defaults, SearchID: s.ID, Scope: s.Scope, State: s.State, ExpiresAt: s.ExpiresAt,
+		Batch: s.Batch, Offset: s.Offset, Defaults: s.Defaults, SearchID: s.ID, Scope: s.Scope, State: s.State, ExpiresAt: s.ExpiresAt,
 		Sources: s.Sources, Total: s.Total, Results: make([]collectionResponse, len(s.Results)),
 	}
 	for i, item := range s.Results {

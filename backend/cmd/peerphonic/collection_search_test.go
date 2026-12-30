@@ -131,9 +131,22 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 				close(stopped)
 				return
 			}
+			if q.Get("offset") == "2" {
+				if q.Get("q") != "Ветер" || q.Get("cat") != "3030" {
+					t.Error("continuation lost query or scope")
+				}
+				io.WriteString(w, `<rss xmlns:t="http://torznab.com/schemas/2015/feed"><channel><t:response offset="2" total="4"/>
+					<item><title>Другая раздача</title><link>magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01</link>
+					<t:attr name="author" value="Лев"/><t:attr name="seeders" value="7"/></item>
+					<item><title>Берег</title><link>https://indexer.invalid/3</link>
+					<t:attr name="category" value="3030"/><t:attr name="seeders" value="10"/></item></channel></rss>`)
+				return
+			}
 			io.WriteString(w, `<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
+				<torznab:response offset="0" total="4"/>
 				<item><title>Ветер</title><link>https://indexer.invalid/file?apikey=fixture-secret</link>
 				<torznab:attr name="category" value="3030"/><torznab:attr name="seeders" value="5"/>
+				<torznab:attr name="infohash" value="ABCDEF0123456789ABCDEF0123456789ABCDEF01"/>
 				<torznab:attr name="author" value="Лев"/><torznab:attr name="format" value="FLAC"/>
 				<torznab:attr name="downloadvolumefactor" value="0"/></item>
 				<item><title>Апрель</title><link>https://indexer.invalid/2</link>
@@ -162,7 +175,7 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 		if rec.Code != status || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s %s: HTTP %d, expected %d and no-store", method, path, rec.Code, status)
 		}
-		for _, private := range []string{"fixture-secret", "indexer.invalid", "cursor", "offerRef"} {
+		for _, private := range []string{"fixture-secret", "indexer.invalid", "cursor", "offerRef", "abcdef0123", "ABCDEF0123", "magnet:"} {
 			if strings.Contains(rec.Body.String(), private) {
 				t.Fatal("private data returned to browser")
 			}
@@ -193,6 +206,7 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 		t.Fatal("upstream request did not start")
 	}
 	path := start("Ветер")
+	var selected string
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		rec := request("GET", path+"?limit=1", "", 200)
@@ -208,6 +222,7 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 				len(view.Results) != 1 || view.Results[0].ID == "" || view.Results[0].Title != "Ветер" || view.Results[0].ContentKind != "audiobook" {
 				t.Fatalf("unexpected results: %+v", view)
 			}
+			selected = view.Results[0].ID
 			break
 		}
 		if time.Now().After(deadline) {
@@ -238,5 +253,39 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 	}
 	if !strings.Contains(request("GET", slow, "", 200).Body.String(), `"state":"cancelled"`) {
 		t.Fatal("cancelled search still running")
+	}
+	request("POST", path+"/more", `{}`, 400)
+	more := request("POST", path+"/more", `{"batch":1}`, 202)
+	if more.Header().Get("Location") != path || !strings.Contains(more.Body.String(), `"batch":2`) {
+		t.Fatal("missing continuation handle")
+	}
+	request("POST", path+"/more", `{"batch":1}`, 409)
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		rec := request("GET", path+"?limit=1&sort=seeders&anchorId="+selected, "", 200)
+		if rec.Header().Get("Retry-After") == "" {
+			var view struct {
+				Batch, Total, Offset int
+				Results              []struct {
+					ID     string
+					Offers []struct{ Seeders int }
+				}
+				Sources []services.SearchSource
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view.Batch != 2 || view.Total != 2 || view.Offset != 1 ||
+				len(view.Results) != 1 || view.Results[0].ID != selected || len(view.Results[0].Offers) != 2 ||
+				view.Results[0].Offers[1].Seeders != 7 || len(view.Sources) != 1 || view.Sources[0].HasMore || view.Sources[0].Count != 4 {
+				t.Fatalf("unexpected second page: %+v", view)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("continuation did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	request("POST", path+"/more", `{"batch":2}`, 409)
+	if calls.Load() != 3 {
+		t.Fatal("duplicate upstream continuation")
 	}
 }
