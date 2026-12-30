@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 )
@@ -15,7 +17,9 @@ import (
 const maxResponse = 2 << 20
 
 type Client struct {
-	http *http.Client
+	http       *http.Client
+	mu         sync.Mutex
+	retryAfter map[string]time.Time
 }
 
 func New() *Client {
@@ -26,9 +30,10 @@ func New() *Client {
 }
 
 type response struct {
-	state   ports.DiscoveryState
-	reached bool
-	data    []byte
+	state      ports.DiscoveryState
+	reached    bool
+	data       []byte
+	retryAfter string
 }
 
 // Do not propagate transport errors, response descriptions or URLs. All three
@@ -44,7 +49,7 @@ func (c *Client) request(ctx context.Context, method, endpoint string, params ur
 		return response{state: transportState(err)}
 	}
 	defer resp.Body.Close()
-	out := response{reached: true}
+	out := response{reached: true, retryAfter: resp.Header.Get("Retry-After")}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		out.state = ports.DiscoveryDenied
