@@ -33,3 +33,17 @@ type SearchError struct {
 }
 
 func (e SearchError) Error() string { return "indexer search: " + string(e.State) }
+
+// TorrentOfferStats contains only display and filtering fields. A missing
+// measurement is distinct from zero seeders or a known non-freeleech offer.
+type TorrentOfferStats struct {
+	Format    string
+	Seeders   *int64
+	Freeleech *bool
+}
+
+// TorrentStatsReader is an optional capability of a session's provider.
+// Looking up a result must not trigger network access.
+type TorrentStatsReader interface {
+	TorrentStats(domain.OfferRef) TorrentOfferStats
+}

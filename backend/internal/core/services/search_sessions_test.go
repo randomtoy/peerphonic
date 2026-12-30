@@ -73,7 +73,7 @@ func TestSessionPublishesPartialPagesAndSurvivesStartRequest(t *testing.T) {
 				case "offline":
 					return ports.CollectionSearchPage{}, ports.SearchError{State: ports.DiscoveryRateLimited}
 				}
-				return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{{ID: id}}, NextCursor: "private"}, nil
+				return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{{ID: id, Offers: []domain.SourceOffer{{}}}}, NextCursor: "private"}, nil
 			}
 		})
 		ctx, cancel := context.WithCancel(t.Context())
@@ -83,14 +83,14 @@ func TestSessionPublishesPartialPagesAndSurvivesStartRequest(t *testing.T) {
 			t.Fatalf("start: %+v %v", start, err)
 		}
 		synctest.Wait()
-		got, err := m.Poll(owner, start.ID, 0, 50)
+		got, err := m.Poll(owner, start.ID, SearchOptions{Limit: 50})
 		if err != nil || got.State != SearchRunning || got.Total != 1 || got.Results[0].ID != "fast" || len(got.Sources) != 3 ||
 			got.Sources[2].Failure != "rate_limited" || !got.Sources[1].HasMore {
 			t.Fatalf("partial results: %+v %v", got, err)
 		}
 		close(slow)
 		synctest.Wait()
-		last, err := m.Poll(owner, start.ID, 1, 1)
+		last, err := m.Poll(owner, start.ID, SearchOptions{Offset: 1, Limit: 1})
 		if err != nil || last.State != SearchCompleted || last.Total != 2 || len(last.Results) != 1 || last.Results[0].ID != "slow" || calls.Load() != 3 {
 			t.Fatalf("completed page: %+v %v", last, err)
 		}
@@ -104,7 +104,7 @@ func TestSessionsArePrivateIndependentAndExpire(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, actor := sessionsForTest(t, []string{"a"}, func(id string) searchFunc {
 			return func(ctx context.Context, q domain.CollectionSearchQuery, cursor string, limit int) (ports.CollectionSearchPage, error) {
-				return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{{ID: string(q.Scope)}}}, nil
+				return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{{ID: string(q.Scope), Offers: []domain.SourceOffer{{}}}}}, nil
 			}
 		})
 		q := domain.CollectionSearchQuery{Text: "Зима", Scope: domain.SearchMusic}
@@ -122,21 +122,21 @@ func TestSessionsArePrivateIndependentAndExpire(t *testing.T) {
 		}
 		synctest.Wait()
 		other := domain.User{Username: "other", Role: domain.UserRoleAdmin}
-		if _, err := m.Poll(other, first.ID, 0, 50); !errors.Is(err, ports.ErrNotFound) {
+		if _, err := m.Poll(other, first.ID, SearchOptions{Limit: 50}); !errors.Is(err, ports.ErrNotFound) {
 			t.Fatal("foreign poll")
 		}
 		if _, err := m.Cancel(other, first.ID); !errors.Is(err, ports.ErrNotFound) {
 			t.Fatal("foreign cancel")
 		}
 		for _, start := range []SearchSnapshot{first, second} {
-			got, err := m.Poll(actor, start.ID, 0, 50)
+			got, err := m.Poll(actor, start.ID, SearchOptions{Limit: 50})
 			if err != nil || len(got.Results) != 1 || got.Results[0].ID != string(start.Scope) {
 				t.Fatalf("mixed results: %+v", got)
 			}
 		}
 		time.Sleep(30 * time.Minute)
 		synctest.Wait()
-		if _, err := m.Poll(actor, second.ID, 0, 50); !errors.Is(err, ports.ErrNotFound) {
+		if _, err := m.Poll(actor, second.ID, SearchOptions{Limit: 50}); !errors.Is(err, ports.ErrNotFound) {
 			t.Fatal("expired poll")
 		}
 		if _, err := m.Cancel(actor, first.ID); !errors.Is(err, ports.ErrNotFound) {
@@ -175,7 +175,7 @@ func TestSessionCancelStopsActiveAndQueuedSearches(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		got, err := m.Poll(actor, start.ID, 0, 50)
+		got, err := m.Poll(actor, start.ID, SearchOptions{Limit: 50})
 		if err != nil || got.State != SearchCancelled || got.Total != 0 || stopped.Load() != 4 || calls.Load() != 4 {
 			t.Fatalf("cancel: %+v %v", got, err)
 		}

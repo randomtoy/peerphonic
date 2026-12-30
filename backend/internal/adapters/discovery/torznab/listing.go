@@ -12,15 +12,14 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
+	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 )
 
 // OfferDetails stays with the search that produced the opaque OfferRef.
 // Retrieval addresses can contain credentials and never enter the catalog.
 type OfferDetails struct {
-	Seeders    *int64
+	ports.TorrentOfferStats
 	Peers      *int64
-	Freeleech  *bool
-	Format     string
 	infoHash   string
 	torrentURL string
 	magnet     string

@@ -32,6 +32,11 @@ func (s *Search) Details(ref domain.OfferRef) (OfferDetails, bool) {
 	return details, ok
 }
 
+func (s *Search) TorrentStats(ref domain.OfferRef) ports.TorrentOfferStats {
+	details, _ := s.Details(ref)
+	return details.TorrentOfferStats
+}
+
 type indexerSearch struct {
 	search     *Search
 	origin     domain.OfferRef

@@ -40,6 +40,8 @@ type SearchSource struct {
 }
 
 type SearchSnapshot struct {
+	Defaults  ports.DiscoveryFilters
+	Stats     map[domain.OfferRef]ports.TorrentOfferStats
 	ID        string
 	Scope     domain.CollectionSearchScope
 	State     SearchState
@@ -55,6 +57,7 @@ type sessionSource struct {
 }
 
 type searchSession struct {
+	defaults  ports.DiscoveryFilters
 	id        string
 	search    *CollectionSearch
 	state     SearchState
@@ -118,6 +121,7 @@ func (m *SearchSessions) Start(ctx context.Context, actor domain.User, query dom
 	work, cancel := context.WithCancel(m.ctx)
 	s := &searchSession{id: rand.Text(), search: search, state: SearchRunning, expiresAt: time.Now().UTC().Add(searchLifetime), cancel: cancel}
 	s.sources = initialSources(settings)
+	s.defaults = settings.Filters
 	m.sessions[s.id] = s
 	s.timer = time.AfterFunc(searchLifetime, func() {
 		m.mu.Lock()
@@ -131,7 +135,7 @@ func (m *SearchSessions) Start(ctx context.Context, actor domain.User, query dom
 	} else {
 		m.wg.Go(func() { m.run(work, s) })
 	}
-	return s.snapshot(0, 0), nil
+	return s.snapshot(), nil
 }
 
 func initialSources(settings DiscoverySettings) []*sessionSource {
@@ -157,14 +161,23 @@ func initialSources(settings DiscoverySettings) []*sessionSource {
 }
 
 // Poll only reads the current batch. Paging never contacts an indexer.
-func (m *SearchSessions) Poll(actor domain.User, id string, offset, limit int) (SearchSnapshot, error) {
+func (m *SearchSessions) Poll(actor domain.User, id string, options SearchOptions) (SearchSnapshot, error) {
+	if !options.valid() {
+		return SearchSnapshot{}, ErrInvalidSearchOptions
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	s, err := m.owned(actor, id)
 	if err != nil {
+		m.mu.Unlock()
 		return SearchSnapshot{}, err
 	}
-	return s.snapshot(offset, limit), nil
+	view := s.snapshot()
+	// Published collections are immutable. Capture the append-only prefix,
+	// then release the lock before filtering or sorting any user's results.
+	view.Results = s.results
+	m.mu.Unlock()
+	view.selectPage(s.search, options)
+	return view, nil
 }
 
 func (m *SearchSessions) Cancel(actor domain.User, id string) (SearchSnapshot, error) {
@@ -183,7 +196,7 @@ func (m *SearchSessions) Cancel(actor domain.User, id string) (SearchSnapshot, e
 			}
 		}
 	}
-	return s.snapshot(0, 0), nil
+	return s.snapshot(), nil
 }
 
 func (m *SearchSessions) owned(actor domain.User, id string) (*searchSession, error) {
@@ -197,11 +210,9 @@ func (m *SearchSessions) owned(actor domain.User, id string) (*searchSession, er
 	return s, nil
 }
 
-func (s *searchSession) snapshot(offset, limit int) SearchSnapshot {
-	offset = min(max(0, offset), len(s.results))
-	count := min(max(0, limit), len(s.results)-offset)
+func (s *searchSession) snapshot() SearchSnapshot {
 	view := SearchSnapshot{ID: s.id, Scope: s.search.query.Scope, State: s.state, ExpiresAt: s.expiresAt, Total: len(s.results),
-		Results: slices.Clone(s.results[offset : offset+count]), Sources: make([]SearchSource, len(s.sources))}
+		Defaults: s.defaults, Sources: make([]SearchSource, len(s.sources))}
 	for i, source := range s.sources {
 		view.Sources[i] = source.SearchSource
 	}

@@ -44,7 +44,7 @@ func RegisterDiscoverySearches(mux *http.ServeMux, searches *services.SearchSess
 				http.Error(w, "offset must be nonnegative and limit between 1 and 50", http.StatusBadRequest)
 				return
 			}
-			snapshot, err = searches.Poll(actor, id, offset, limit)
+			snapshot, err = searches.Poll(actor, id, services.SearchOptions{Offset: offset, Limit: limit})
 		}
 		switch {
 		case errors.Is(err, domain.ErrInvalidCollectionQuery):
