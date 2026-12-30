@@ -61,6 +61,20 @@ web:
     runAsUser: 101
     runAsGroup: 101
 
+jackett:
+  enabled: false
+  image:
+    repository: lscr.io/linuxserver/jackett
+    tag: v0.25.360-ls82
+    pullPolicy: IfNotPresent
+  apiKey: ""
+  timeoutSeconds: 15
+  persistence:
+    existingClaim: ""
+    storageClass: ""
+    size: 1Gi
+  resources: {}
+
 slskd:
   enabled: true
   image:
@@ -100,6 +114,7 @@ auth:
   keys:
     adminUsername: admin-username
     adminPassword: admin-password
+    jackettApiKey: jackett-api-key
     slskdApiKey: slskd-api-key
     slskdWebUsername: slskd-web-username
     slskdWebPassword: slskd-web-password

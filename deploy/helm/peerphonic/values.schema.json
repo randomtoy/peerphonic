@@ -48,6 +48,21 @@
         }
       }
     },
+    "jackett": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "apiKey": { "type": "string" },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "image": {
+          "type": "object",
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "slskd": {
       "type": "object",
       "properties": {

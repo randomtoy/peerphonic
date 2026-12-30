@@ -62,6 +62,63 @@ Port `0` selects a random listen port. Transfer limit `0` means unlimited.
 Transfer limits saved through the dashboard or API override startup values on
 later runs.
 
+## Torrent discovery
+
+External Jackett and Prowlarr connections work independently of the managed
+Jackett settings below. See [Docker](installation/docker.md#optional-jackett-sidecar)
+and [Kubernetes](installation/kubernetes.md#enable-managed-jackett) for sidecar setup.
+
+| JSON field | Environment | CLI | Default |
+| --- | --- | --- | --- |
+| `jackett_enabled` | `PEERPHONIC_JACKETT_ENABLED` | `--jackett-enabled` | `false` |
+| `jackett_url` | `PEERPHONIC_JACKETT_URL` | `--jackett-url` | `http://127.0.0.1:9117` |
+| `jackett_timeout_seconds` | `PEERPHONIC_JACKETT_TIMEOUT_SECONDS` | `--jackett-timeout` | `15` |
+| `jackett_api_key_file` | `PEERPHONIC_JACKETT_API_KEY_FILE` | `--jackett-api-key-file` | empty |
+| — | `PEERPHONIC_JACKETT_API_KEY` | — | empty |
+
+With managed Jackett enabled, supply exactly one key source. Peerphonic reads
+a mounted key file on demand. The API reports whether the sidecar is enabled
+independently of its availability.
+
+### Connection settings API
+
+Use HTTP Basic authentication over HTTPS with the `sources.manage` permission.
+`GET /api/v1/settings/discovery` returns the current version, external connections,
+managed indexer selections, default filters and read-only `jackettEnabled` flag.
+Keys are write-only. Back up the credential key with the database to preserve
+access to external connections.
+
+`PUT /api/v1/settings/discovery` replaces the complete settings in one operation.
+Send the version from GET and omit `jackettEnabled`. A stale write returns 409.
+A first configuration with one external connection can look like this.
+
+```json
+{
+  "version": 0,
+  "connections": [{
+    "name": "Home",
+    "provider": "jackett",
+    "url": "https://jackett.example/api/v2.0/indexers/all/results/torznab",
+    "timeoutSeconds": 15,
+    "apiKey": "<external API key>",
+    "indexers": [{"id": "rutracker", "priority": 1, "categories": [3000]}]
+  }],
+  "jackettIndexers": [],
+  "filters": {"scope": "music", "formats": ["flac"], "minSeeders": 1}
+}
+```
+
+- Use `jackett` or `prowlarr` and an HTTP(S) Torznab endpoint without credentials,
+  query parameters or fragments. Timeouts range from 1 to 300 seconds.
+- Omit `id` for a new connection. Keep its assigned ID when editing. Omit
+  `apiKey` to keep the current key. Changing the endpoint or provider requires
+  a fresh key. Omitting a connection removes it and its stored key.
+- Indexer IDs are scoped to a connection. Lower priorities come first. Use
+  `jackettIndexers` for the managed instance. An empty list selects the defaults.
+- Filter settings support `scope` (`music`, `audiobook`, `all`), `collectionKind`,
+  `formats`, `minSizeBytes`, `maxSizeBytes`, `fromYear`, `toYear`, `minSeeders`
+  and `freeleechOnly`. Saving validates settings locally without contacting trackers.
+
 ## Soulseek and slskd
 
 | JSON field | Environment | CLI | Default |

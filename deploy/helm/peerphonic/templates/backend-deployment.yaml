@@ -102,6 +102,16 @@ spec:
                 secretKeyRef:
                   name: {{ include "peerphonic.secretName" . }}
                   key: {{ .Values.auth.keys.adminPassword }}
+            {{- if .Values.jackett.enabled }}
+            - name: PEERPHONIC_JACKETT_ENABLED
+              value: "true"
+            - name: PEERPHONIC_JACKETT_URL
+              value: http://127.0.0.1:9117
+            - name: PEERPHONIC_JACKETT_TIMEOUT_SECONDS
+              value: {{ .Values.jackett.timeoutSeconds | quote }}
+            - name: PEERPHONIC_JACKETT_API_KEY_FILE
+              value: /run/secrets/jackett-api-key
+            {{- end }}
             {{- if .Values.slskd.enabled }}
             - name: PEERPHONIC_SLSKD_URL
               value: http://127.0.0.1:5030
@@ -155,6 +165,35 @@ spec:
               readOnly: {{ .Values.music.readOnly }}
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.jackett.enabled }}
+            - name: jackett-key
+              mountPath: /run/secrets
+              readOnly: true
+            {{- end }}
+        {{- if .Values.jackett.enabled }}
+        - name: jackett
+          image: "{{ .Values.jackett.image.repository }}:{{ .Values.jackett.image.tag }}"
+          imagePullPolicy: {{ .Values.jackett.image.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              {{- .Files.Get "files/start-jackett.sh" | nindent 14 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+          resources:
+            {{- toYaml .Values.jackett.resources | nindent 12 }}
+          volumeMounts:
+            - name: jackett-config
+              mountPath: /config
+            - name: jackett-key
+              mountPath: /run/secrets
+              readOnly: true
+        {{- end }}
         {{- if .Values.slskd.enabled }}
         - name: slskd
           image: "{{ .Values.slskd.image.repository }}:{{ .Values.slskd.image.tag }}"
@@ -227,6 +266,18 @@ spec:
               mountPath: /data
         {{- end }}
       volumes:
+        {{- if .Values.jackett.enabled }}
+        - name: jackett-key
+          secret:
+            secretName: {{ include "peerphonic.secretName" . }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.auth.keys.jackettApiKey }}
+                path: jackett-api-key
+        - name: jackett-config
+          persistentVolumeClaim:
+            claimName: {{ include "peerphonic.jackettClaimName" . }}
+        {{- end }}
         - name: data
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:

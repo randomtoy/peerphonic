@@ -5,6 +5,7 @@ The Helm chart installs:
 - one Peerphonic backend pod;
 - the optional administration dashboard;
 - a dedicated PostgreSQL StatefulSet and PVC by default;
+- an optional Jackett sidecar with its own PVC
 - an optional slskd sidecar sharing the Peerphonic data PVC;
 - Services for HTTP, BitTorrent TCP/UDP, and Soulseek TCP;
 - optional Ingress and scheduled metadata backups.
@@ -100,6 +101,28 @@ helm upgrade --install peerphonic \
   --create-namespace \
   --values peerphonic-values.yaml
 ```
+
+## Enable managed Jackett
+
+For an external Jackett or Prowlarr, leave `jackett.enabled` off and use the
+[settings API](../configuration.md#torrent-discovery). For a managed sidecar,
+add a random key (for example, the output of `openssl rand -hex 16`) as
+`jackett-api-key` in the Secret selected by `auth.existingSecret`. Override the
+name with `auth.keys.jackettApiKey`. If Helm creates the Secret, provide
+`jackett.apiKey` in a private values file.
+
+```yaml
+jackett:
+  enabled: true
+  timeoutSeconds: 15
+  persistence:
+    size: 1Gi
+```
+
+The sidecar listens on loopback and has no Service. The chart keeps its PVC
+when disabled or uninstalled. Use `jackett.persistence.existingClaim` to reuse
+an existing configuration. The mounted key must match the key Jackett saved on
+first start. Back up this claim separately from Peerphonic.
 
 ## Enable bundled slskd
 
