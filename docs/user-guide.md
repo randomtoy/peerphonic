@@ -102,6 +102,12 @@ comfortable sharing your server's IP address with peers. **Cancel** or Esc
 ends the wait. If no peers respond within 45 seconds, retry or choose a
 torrent file. Preview leaves the library and media cache unchanged.
 
+After reviewing the files, select **Confirm selection**. If the indexer
+could not classify the offer, choose **Music** or **Audiobook** first.
+If the metadata changed, select **Preview again** and check the new contents.
+Confirmation lasts for the current search session and does not import files.
+Opening another preview replaces the previous selection.
+
 Use **Filters** to narrow the current results by content type, collection,
 indexer, format, size, year, author, series, seeders or freeleech. Enter
 multiple formats separated by commas to match any of them. **Apply filters**

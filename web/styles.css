@@ -208,6 +208,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 #preview-source { font-size: 12px; }
 #preview-status { margin: 20px 0; line-height: 1.6; font-size: 13px; }
 #preview-status.warning { color: var(--warning); }
+#discovery-preview .button.primary { width: auto; }
+#preview-type { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+#preview-kind { width: auto; flex: 1; min-width: 0; }
+#preview-feedback { margin: 0 0 14px; line-height: 1.5; }
 #preview-contents { max-height: 48dvh; overflow: auto; overscroll-behavior: contain; margin-bottom: 18px; border-block: 1px solid var(--line); font-size: 13px; }
 #preview-contents details + details { border-top: 1px solid var(--line); }
 #preview-contents summary { padding: 14px 10px; cursor: pointer; background: var(--surface-raised); line-height: 1.6; }

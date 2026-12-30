@@ -1146,6 +1146,11 @@ const preview = {
   contents: document.querySelector("#preview-contents"),
   close: document.querySelector("#preview-close"),
   peers: document.querySelector("#preview-peers"),
+  type: document.querySelector("#preview-type"),
+  kind: document.querySelector("#preview-kind"),
+  feedback: document.querySelector("#preview-feedback"),
+  confirm: document.querySelector("#preview-confirm"),
+  again: document.querySelector("#preview-again"),
 };
 let previewSelection = null;
 
@@ -1153,8 +1158,16 @@ function closePreview() {
   previewSelection?.controller.abort();
   previewSelection = null;
   preview.dialog.close();
+  resetPreviewContents();
+}
+
+function resetPreviewContents() {
   preview.contents.hidden = true;
   preview.contents.replaceChildren();
+  preview.type.hidden = preview.feedback.hidden = preview.confirm.hidden = preview.again.hidden = true;
+  preview.kind.value = "";
+  preview.kind.disabled = false;
+  preview.feedback.className = "form-message";
 }
 
 function previewDisc(disc, showMatches) {
@@ -1180,11 +1193,12 @@ function previewGroup(label, contents, open = false) {
   return group;
 }
 
-function renderPreviewContents(data) {
+function renderPreviewContents(data, contentKind) {
   const { tracks, files, totalBytes, albums, skippedFiles = [], possibleMatches, matchesUnavailable } = data;
   const matches = matchesUnavailable ? "Library comparison unavailable" :
     `${possibleMatches} possible library match${possibleMatches === 1 ? "" : "es"}`;
-  preview.status.textContent = `${albums.length} album${albums.length === 1 ? "" : "s"} · ${tracks} audio track${tracks === 1 ? "" : "s"} · ${files} file${files === 1 ? "" : "s"} · ${formatBytes(totalBytes, true)} · ${matches}`;
+  const type = { music: "Music · ", audiobook: "Audiobook · " }[contentKind] || "";
+  preview.status.textContent = `${type}${albums.length} album${albums.length === 1 ? "" : "s"} · ${tracks} audio track${tracks === 1 ? "" : "s"} · ${files} file${files === 1 ? "" : "s"} · ${formatBytes(totalBytes, true)} · ${matches}`;
   const groups = albums.map((album, index) => {
     const count = matchesUnavailable ? 0 : album.discs.reduce((sum, disc) =>
       sum + disc.tracks.filter((track) => track.possibleMatch).length, 0);
@@ -1207,12 +1221,14 @@ function renderPreviewContents(data) {
 
 async function requestPreview(selection, fetchPeers) {
   const { resultId, offerId, controller, path } = selection;
+  resetPreviewContents();
+  selection.previewId = "";
   preview.close.textContent = "Cancel";
   preview.peers.hidden = true;
   preview.status.className = "form-message";
   preview.status.textContent = fetchPeers ? "Waiting for peer metadata (up to 45 seconds)…" : "Reading metadata…";
   try {
-    const receipt = await api(path, {
+    const receipt = await api(`${path}/preview`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
@@ -1224,13 +1240,55 @@ async function requestPreview(selection, fetchPeers) {
       preview.status.textContent = "This magnet may require a peer connection. Peers can see your server’s IP address. Only metadata will be requested.";
       preview.peers.hidden = false;
     } else {
-      renderPreviewContents(receipt.preview);
+      renderPreviewContents(receipt.preview, receipt.contentKind);
+      selection.previewId = receipt.previewId;
+      selection.contentKind = receipt.contentKind;
+      preview.type.hidden = receipt.contentKind !== "unknown";
+      preview.confirm.hidden = !receipt.previewId;
+      preview.confirm.disabled = !preview.type.hidden;
     }
   } catch (error) {
     if (selection !== previewSelection) return;
     preview.status.classList.add("error");
     preview.status.textContent = error.status === 404 ? "Search expired or offer unavailable. Start a new search." : error.message;
     if (fetchPeers && error.status === 504) preview.peers.hidden = false;
+  } finally {
+    if (selection === previewSelection) preview.close.textContent = "Close";
+  }
+}
+
+async function confirmPreview(selection) {
+  const { resultId, offerId, previewId, controller, path } = selection;
+  const contentKind = preview.type.hidden ? selection.contentKind : preview.kind.value;
+  if (!previewId || !contentKind || preview.confirm.disabled) return;
+  preview.confirm.disabled = preview.kind.disabled = true;
+  preview.close.textContent = "Cancel";
+  preview.feedback.hidden = false;
+  preview.feedback.className = "form-message";
+  preview.feedback.textContent = "Checking the reviewed metadata…";
+  try {
+    const receipt = await api(`${path}/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({ resultId, offerId, previewId, contentKind }),
+    });
+    if (selection !== previewSelection) return;
+    if (!receipt.confirmed || receipt.previewId !== previewId) throw new Error("Could not confirm this selection.");
+    preview.confirm.hidden = preview.type.hidden = true;
+    const type = receipt.contentKind === "audiobook" ? "Audiobook" : "Music";
+    preview.feedback.textContent = `${type} selection confirmed. Nothing has been imported.`;
+  } catch (error) {
+    if (selection !== previewSelection) return;
+    preview.feedback.classList.add("error");
+    preview.feedback.textContent = error.status === 404 ? "Search expired or offer unavailable. Start a new search." : error.message;
+    if ([401, 403, 404, 409].includes(error.status)) {
+      preview.confirm.hidden = preview.type.hidden = true;
+      preview.again.hidden = error.status !== 409;
+      selection.previewId = "";
+    } else {
+      preview.confirm.disabled = preview.kind.disabled = false;
+    }
   } finally {
     if (selection === previewSelection) preview.close.textContent = "Close";
   }
@@ -1243,7 +1301,7 @@ discovery.results.addEventListener("click", (event) => {
   preview.title.textContent = offer.querySelector(".offer-title").textContent;
   preview.source.textContent = offer.querySelector("strong").textContent;
   previewSelection = {
-    path: `${activeDiscovery.path}/preview`,
+    path: activeDiscovery.path,
     resultId: decodeURIComponent(button.closest(".discovery-result").dataset.id),
     offerId: decodeURIComponent(button.dataset.preview),
     controller: new AbortController(),
@@ -1251,6 +1309,9 @@ discovery.results.addEventListener("click", (event) => {
   preview.dialog.showModal();
   requestPreview(previewSelection, false);
 });
+preview.kind.addEventListener("change", () => { preview.confirm.disabled = !preview.kind.value; });
+preview.confirm.addEventListener("click", () => confirmPreview(previewSelection));
+preview.again.addEventListener("click", () => requestPreview(previewSelection, false));
 preview.peers.addEventListener("click", () => requestPreview(previewSelection, true));
 preview.close.addEventListener("click", closePreview);
 preview.dialog.addEventListener("cancel", closePreview);

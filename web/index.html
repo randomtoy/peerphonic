@@ -192,8 +192,18 @@
               <p id="preview-source" class="muted"></p>
               <p id="preview-status" class="form-message" role="status"></p>
               <div id="preview-contents" role="region" aria-label="Torrent contents" tabindex="0" hidden></div>
+              <label id="preview-type" hidden>Content type
+                <select id="preview-kind" required>
+                  <option value="">Choose content type</option>
+                  <option value="music">Music</option>
+                  <option value="audiobook">Audiobook</option>
+                </select>
+              </label>
+              <p id="preview-feedback" class="form-message" role="status" hidden></p>
               <div class="source-actions">
                 <button id="preview-close" class="button secondary" type="button" autofocus>Close</button>
+                <button id="preview-confirm" class="button primary" type="button" hidden>Confirm selection</button>
+                <button id="preview-again" class="button primary" type="button" hidden>Preview again</button>
                 <button id="preview-peers" class="button primary" type="button" hidden>Fetch metadata from peers</button>
               </div>
             </dialog>
