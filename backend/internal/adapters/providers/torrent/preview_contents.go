@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
+	"github.com/randomtoy/peerphonic/backend/internal/safedisplay"
 )
 
 // Preserve album discovery order and every individual file, even when two
@@ -23,7 +24,7 @@ func previewContents(catalog ParsedCatalog) ports.TorrentPreview {
 			if file.Kind == FileArtwork {
 				reason = "artwork"
 			}
-			out.SkippedFiles = append(out.SkippedFiles, ports.PreviewFile{Path: relative, SizeBytes: file.Size, Reason: reason})
+			out.SkippedFiles = append(out.SkippedFiles, ports.PreviewFile{Path: safedisplay.Text(relative), SizeBytes: file.Size, Reason: reason})
 			continue
 		}
 		track := catalog.Tracks[audio].Track
@@ -32,7 +33,7 @@ func previewContents(catalog ParsedCatalog) ports.TorrentPreview {
 		if !ok {
 			i = len(out.Albums)
 			albums[track.AlbumID] = i
-			out.Albums = append(out.Albums, ports.PreviewAlbum{Artist: track.Artist, Title: track.Album})
+			out.Albums = append(out.Albums, ports.PreviewAlbum{Artist: safedisplay.Text(track.Artist), Title: safedisplay.Text(track.Album)})
 		}
 		album := &out.Albums[i]
 		key := discKey{i, track.DiscNumber}
@@ -46,7 +47,7 @@ func previewContents(catalog ParsedCatalog) ports.TorrentPreview {
 		album.SizeBytes += track.Size
 		disc.SizeBytes += track.Size
 		disc.Tracks = append(disc.Tracks, ports.PreviewTrack{
-			Number: track.TrackNumber, Title: track.Title, Format: track.Suffix, SizeBytes: track.Size,
+			Number: track.TrackNumber, Title: safedisplay.Text(track.Title), Format: track.Suffix, SizeBytes: track.Size,
 		})
 	}
 	for _, album := range out.Albums {

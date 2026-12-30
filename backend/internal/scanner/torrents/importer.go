@@ -15,6 +15,7 @@ import (
 	torrentprovider "github.com/randomtoy/peerphonic/backend/internal/adapters/providers/torrent"
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
+	"github.com/randomtoy/peerphonic/backend/internal/safedisplay"
 	"github.com/randomtoy/peerphonic/backend/internal/scanner"
 )
 
@@ -116,7 +117,7 @@ func fileRecord(data []byte, kind domain.ContentKind) (importRecord, error) {
 	}
 	now := time.Now().UTC()
 	return importRecord{
-		Import: domain.SourceImport{ID: metadata.InfoHash, SourceID: metadata.InfoHash, Name: importName(metadata.Name),
+		Import: domain.SourceImport{ID: metadata.InfoHash, SourceID: metadata.InfoHash, Name: safedisplay.Text(metadata.Name),
 			Provider: torrentprovider.Name, Tracks: len(metadata.Tracks), State: domain.SourceImportStateScanning,
 			CreatedAt: now, UpdatedAt: now},
 		File: &ports.SourceReview{ContentKind: kind, Digest: sha256.Sum256(data)},

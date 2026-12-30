@@ -148,6 +148,8 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 				<torznab:attr name="category" value="3030"/><torznab:attr name="seeders" value="5"/>
 				<torznab:attr name="infohash" value="ABCDEF0123456789ABCDEF0123456789ABCDEF01"/>
 				<torznab:attr name="author" value="Лев"/><torznab:attr name="format" value="FLAC"/>
+				<torznab:attr name="series" value="Books passkey=fixture-passkey"/>
+				<jackettindexer>Books api_key=fixture-passkey</jackettindexer>
 				<torznab:attr name="downloadvolumefactor" value="0"/></item>
 				<item><title>Апрель</title><link>https://indexer.invalid/2</link>
 				<torznab:attr name="category" value="3030"/><torznab:attr name="seeders" value="0"/>
@@ -175,7 +177,7 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 		if rec.Code != status || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s %s: HTTP %d, expected %d and no-store", method, path, rec.Code, status)
 		}
-		for _, private := range []string{"fixture-secret", "indexer.invalid", "cursor", "offerRef", "abcdef0123", "ABCDEF0123", "magnet:"} {
+		for _, private := range []string{"fixture-secret", "fixture-passkey", "indexer.invalid", "cursor", "offerRef", "abcdef0123", "ABCDEF0123", "magnet:"} {
 			if strings.Contains(rec.Body.String(), private) {
 				t.Fatal("private data returned to browser")
 			}

@@ -21,6 +21,7 @@ import (
 	"github.com/randomtoy/peerphonic/backend/internal/audioformat"
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
+	"github.com/randomtoy/peerphonic/backend/internal/safedisplay"
 	"golang.org/x/time/rate"
 )
 
@@ -381,7 +382,7 @@ func (p *Provider) ManagedSources(ctx context.Context) ([]domain.ManagedSource, 
 		}
 		result = append(result, domain.ManagedSource{
 			ContentKind: contentKind,
-			Provider:    Name, ID: catalog.InfoHash, Name: catalog.Name, Tracks: len(catalog.Tracks),
+			Provider:    Name, ID: catalog.InfoHash, Name: safedisplay.Text(catalog.Name), Tracks: len(catalog.Tracks),
 			Attached: p.torrentAttached(catalog.InfoHash),
 			Paused:   p.sourceMarkerExists(catalog.InfoHash, "paused"),
 			Pinned:   p.sourceMarkerExists(catalog.InfoHash, "pinned"),

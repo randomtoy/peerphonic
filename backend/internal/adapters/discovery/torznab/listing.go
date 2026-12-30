@@ -13,6 +13,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
+	"github.com/randomtoy/peerphonic/backend/internal/safedisplay"
 )
 
 // OfferDetails stays with the search that produced the opaque OfferRef.
@@ -121,11 +122,7 @@ func (item feedItem) collection(origin domain.OfferRef, key string) (domain.Disc
 		if value == "" || (key != "" && (strings.Contains(value, key) || strings.Contains(value, url.QueryEscape(key)))) {
 			return ""
 		}
-		lower := strings.ToLower(value)
-		if strings.Contains(lower, "magnet:") || strings.Contains(lower, "://") || strings.Contains(lower, "apikey=") {
-			return ""
-		}
-		return value
+		return safedisplay.Text(value)
 	}
 	title := display(item.Title)
 	if title == "" {

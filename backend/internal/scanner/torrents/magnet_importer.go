@@ -18,6 +18,7 @@ import (
 	torrentprovider "github.com/randomtoy/peerphonic/backend/internal/adapters/providers/torrent"
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
+	"github.com/randomtoy/peerphonic/backend/internal/safedisplay"
 	"github.com/randomtoy/peerphonic/backend/internal/scanner"
 )
 
@@ -157,7 +158,7 @@ func (m *Importer) ImportURI(ctx context.Context, uri string, review *ports.Sour
 	}
 	record := importRecord{
 		Import: domain.SourceImport{
-			ID: id, Provider: torrentprovider.Name, Name: importName(magnet.DisplayName),
+			ID: id, Provider: torrentprovider.Name, Name: safedisplay.Text(magnet.DisplayName),
 			SourceID: id, State: domain.SourceImportStateFetching,
 			CreatedAt: createdAt, UpdatedAt: now,
 		},
@@ -320,18 +321,6 @@ func (m *Importer) fetchAndSave(record importRecord) (importRecord, error) {
 	return file, m.save(file, contents)
 }
 
-// A display name can itself be a signed URL supplied by an indexer or magnet.
-func importName(name string) string {
-	name = strings.TrimSpace(name)
-	lower := strings.ToLower(name)
-	for _, marker := range []string{"://", "magnet:", "apikey=", "api_key=", "passkey=", "password=", "token="} {
-		if strings.Contains(lower, marker) {
-			return ""
-		}
-	}
-	return name
-}
-
 // Do not expose scanner paths, tracker parameters or database errors.
 func importError(cause error) string {
 	switch {
@@ -396,7 +385,7 @@ func (m *Importer) load() error {
 		if _, err := hex.DecodeString(id); err != nil || len(id) != 40 || entry.Name() != id+".json" {
 			return fmt.Errorf("torrent import job %q is incomplete", entry.Name())
 		}
-		cleanName := importName(record.Import.Name)
+		cleanName := safedisplay.Text(record.Import.Name)
 		rewrite := stored.LegacyURI != "" || record.Import.Name != cleanName
 		record.Import.Name = cleanName
 		// Old manual jobs could include raw fetch errors with signed tracker URLs.
