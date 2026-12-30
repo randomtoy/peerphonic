@@ -13,6 +13,45 @@ curl http://localhost:8080/api/v1/ready
 Authenticated Prometheus metrics are available at `/api/v1/metrics`. Avoid
 placing credentials directly in a world-readable monitoring configuration.
 
+## Torrent discovery diagnostics
+
+Open **Settings → Torrent discovery** with `sources.manage`. **Check** tests
+one connection. Expand the indexer list to distinguish a server timeout,
+denied authorization and a tracker failure. An unknown tracker state can
+mean that the provider only advertised search capabilities. If a check fails,
+verify the Torznab endpoint and key from the backend's network. For managed
+Jackett, check the sidecar logs locally and verify that the mounted key matches
+the saved configuration. Do not paste configuration files or signed links
+into support requests. Peerphonic readiness is independent of indexer health.
+
+With `monitoring.view`, use the following PromQL query to spot failed
+HTTP operations over the last 15 minutes.
+
+```promql
+sum by (route, status) (increase(peerphonic_discovery_requests_total{status=~"4xx|5xx"}[15m]))
+```
+
+These counters group discovery, settings and torrent import requests by
+route template, method and status class. A successful response can still
+report an unavailable indexer or a queued scan. Check
+[`/api/v1/settings/discovery/status`](configuration.md#connection-checks)
+and [Recent imports](configuration.md#import-status) for those outcomes.
+Use the response's server-generated `X-Request-ID` to trace a mutation in the
+audit log. The bundled web proxy omits query strings from access logs.
+Apply the same policy at any external ingress and avoid logging request
+bodies, credentials and full upstream URLs.
+
+### Import journal and recovery
+
+Keep the credential key with the database and back up the torrent directory
+separately. Pending manual magnet links can contain private tracker parameters.
+Peerphonic encrypts them with the credential key and rewrites older plaintext
+jobs on startup. Discovery magnets resume using only the source ID and
+reviewed metadata digest. Once metadata is saved, scans use the saved file.
+If a job reports `could not open import credentials`, restore the original
+key and restart Peerphonic. Other jobs can continue. Protect older backups,
+torrent files and the Jackett configuration as secrets.
+
 ## Library synchronization
 
 Startup and periodic scans are controlled independently. Disable the startup
