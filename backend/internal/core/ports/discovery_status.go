@@ -37,6 +37,7 @@ type IndexerStatus struct {
 }
 
 type IndexerCapabilities struct {
+	MaxResults int   `json:"maxResults,omitempty"`
 	Text       bool  `json:"text"`
 	Music      bool  `json:"music"`
 	MusicQuery bool  `json:"musicQuery"`

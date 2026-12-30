@@ -3,6 +3,7 @@ package torznab
 import (
 	"encoding/xml"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
@@ -30,7 +31,10 @@ func (m searchMode) supports(name string) bool {
 }
 
 type capabilitiesXML struct {
-	XMLName   xml.Name `xml:"caps"`
+	XMLName xml.Name `xml:"caps"`
+	Limits  struct {
+		Max string `xml:"max,attr"`
+	} `xml:"limits"`
 	Searching *struct {
 		Text  searchMode `xml:"search"`
 		Music searchMode `xml:"music-search"`
@@ -60,6 +64,9 @@ func parseCapabilities(data []byte) *ports.IndexerCapabilities {
 		Artist: m.supports("artist"), Album: m.supports("album"),
 		Book: b.enabled(), BookQuery: b.supports("q"), Author: b.supports("author"), Title: b.supports("title"),
 		Categories: []int{},
+	}
+	if limit, err := strconv.Atoi(doc.Limits.Max); err == nil && limit > 0 {
+		caps.MaxResults = limit
 	}
 	for _, cat := range doc.Categories {
 		if cat.ID > 0 {

@@ -2,9 +2,12 @@ package ports
 
 import (
 	"context"
+	"errors"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 )
+
+var ErrUnsupportedSearch = errors.New("indexer does not support this search")
 
 // CollectionSearcher searches one configured source without registering media.
 // Pass an empty cursor for the first page. Subsequent cursors are opaque and
