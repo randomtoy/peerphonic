@@ -62,17 +62,20 @@ type sessionSource struct {
 }
 
 type searchSession struct {
-	batch     uint64
-	defaults  ports.DiscoveryFilters
-	id        string
-	search    *CollectionSearch
-	state     SearchState
-	expiresAt time.Time
-	timer     *time.Timer
-	cancel    context.CancelFunc
-	sources   []*sessionSource
-	results   []domain.DiscoveredCollection
-	positions map[string]int
+	settingsVersion int64
+	metadataGate    chan struct{}
+	prepared        preparedOffer
+	batch           uint64
+	defaults        ports.DiscoveryFilters
+	id              string
+	search          *CollectionSearch
+	state           SearchState
+	expiresAt       time.Time
+	timer           *time.Timer
+	cancel          context.CancelFunc
+	sources         []*sessionSource
+	results         []domain.DiscoveredCollection
+	positions       map[string]int
 }
 
 // SearchSessions owns the provider data and all background work. The original
@@ -128,6 +131,8 @@ func (m *SearchSessions) Start(ctx context.Context, actor domain.User, query dom
 	s := &searchSession{id: rand.Text(), search: search, expiresAt: time.Now().UTC().Add(searchLifetime)}
 	s.sources = initialSources(settings)
 	s.defaults = settings.Filters
+	s.settingsVersion = settings.Version
+	s.metadataGate = make(chan struct{}, 1)
 	s.positions = make(map[string]int)
 	m.sessions[s.id] = s
 	s.timer = time.AfterFunc(searchLifetime, func() {
@@ -381,6 +386,10 @@ func (s *searchSession) publish(result searchOutcome) []*sessionSource {
 // Only the provider can establish identity. Keep the first title and ID
 // stable as more offers arrive. Conflicting classifications stay unknown.
 func (s *searchSession) addCollection(item domain.DiscoveredCollection) {
+	item.Offers = slices.Clone(item.Offers)
+	for i := range item.Offers {
+		item.Offers[i].ID = rand.Text()
+	}
 	position, found := s.positions[item.ID]
 	if !found {
 		s.positions[item.ID] = len(s.results)

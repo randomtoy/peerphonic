@@ -36,6 +36,11 @@ func (f fakeIndexers) ForIndexer(_ ports.DiscoveryConnection, _ string, _ bool, 
 
 func sessionsForTest(t *testing.T, ids []string, provider fakeIndexers) (*SearchSessions, domain.User) {
 	t.Helper()
+	return sessionsWithProvider(t, ids, provider)
+}
+
+func sessionsWithProvider(t *testing.T, ids []string, provider ports.IndexerSearchProvider) (*SearchSessions, domain.User) {
+	t.Helper()
 	checks := NewDiscoveryChecks(t.Context(), probeFunc(func(ctx context.Context, c ports.DiscoveryConnection, key string, managed bool) ports.DiscoveryStatus {
 		status := unknownStatus(c.ID)
 		status.Server = ports.DiscoveryAvailable

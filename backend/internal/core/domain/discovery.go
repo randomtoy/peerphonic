@@ -63,6 +63,8 @@ func (ref OfferRef) complete() bool {
 }
 
 type SourceOffer struct {
+	// ID is assigned when this offer is published in a search session.
+	ID          string
 	Ref         OfferRef
 	IndexerName string
 	Title       string
