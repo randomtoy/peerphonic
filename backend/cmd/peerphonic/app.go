@@ -21,6 +21,7 @@ import (
 	"github.com/randomtoy/peerphonic/backend/internal/api/opensubsonic"
 	"github.com/randomtoy/peerphonic/backend/internal/api/peerphonic"
 	"github.com/randomtoy/peerphonic/backend/internal/config"
+	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 	"github.com/randomtoy/peerphonic/backend/internal/core/services"
 	"github.com/randomtoy/peerphonic/backend/internal/observability"
@@ -30,12 +31,13 @@ import (
 )
 
 type application struct {
-	discoveryChecks  *services.DiscoveryChecks
-	handler          http.Handler
-	catalog          metadataCatalog
-	torrentProvider  *torrentprovider.Provider
-	soulseekProvider *soulseekprovider.Client
-	magnetImporter   *torrentscanner.MagnetImporter
+	newCollectionSearch func(domain.User, domain.CollectionSearchQuery) (*services.CollectionSearch, error)
+	discoveryChecks     *services.DiscoveryChecks
+	handler             http.Handler
+	catalog             metadataCatalog
+	torrentProvider     *torrentprovider.Provider
+	soulseekProvider    *soulseekprovider.Client
+	magnetImporter      *torrentscanner.MagnetImporter
 }
 
 type metadataCatalog interface {
@@ -266,7 +268,8 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 			URL: cfg.JackettURL, TimeoutSeconds: cfg.JackettTimeoutSeconds, Key: cfg.JackettKey,
 		}
 	}
-	discoveryChecks := services.NewDiscoveryChecks(ctx, torznab.New())
+	discoveryClient := torznab.New()
+	discoveryChecks := services.NewDiscoveryChecks(ctx, discoveryClient)
 	discoverySettings := services.NewDiscoverySettingsService(catalog, credentialCodec, managedJackett, discoveryChecks)
 	peerphonic.RegisterDiscoverySettings(mux, discoverySettings, userService)
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))
@@ -284,6 +287,9 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		time.Duration(cfg.AuthBlockSeconds)*time.Second,
 	)
 	return &application{
+		newCollectionSearch: func(actor domain.User, query domain.CollectionSearchQuery) (*services.CollectionSearch, error) {
+			return services.NewCollectionSearch(discoverySettings, discoveryClient.NewSearch(), actor, query)
+		},
 		discoveryChecks: discoveryChecks,
 		handler:         httpMetrics.Wrap(audit.Wrap(authLimiter.Wrap(mux))), catalog: catalog, torrentProvider: torrentProvider,
 		soulseekProvider: soulseekClient, magnetImporter: magnetImporter,
