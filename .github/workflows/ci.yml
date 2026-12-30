@@ -58,7 +58,7 @@ jobs:
         with:
           node-version: "24"
       - name: Check dashboard JavaScript
-        run: node --check web/app.js
+        run: node --check web/app.js && node --check web/discovery-settings.js
       - name: Set up Helm
         uses: azure/setup-helm@v5.0.1
         with:

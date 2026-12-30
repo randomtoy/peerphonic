@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Peerphonic</title>
   <link rel="stylesheet" href="/styles.css">
+  <script src="/discovery-settings.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -66,7 +67,7 @@
           </button>
           <button class="nav-item" type="button" data-page="settings" data-required-permission="sources.manage">
             <span class="nav-icon" aria-hidden="true">07</span>
-            <span><strong>Settings</strong><small>Transfer limits</small></span>
+            <span><strong>Settings</strong><small>Indexers and transfers</small></span>
           </button>
         </nav>
         <div class="account-card">
@@ -114,7 +115,10 @@
           <section class="panel" aria-labelledby="discovery-title">
             <div class="section-heading">
               <div><p class="eyebrow">INDEXERS</p><h2 id="discovery-title">Torrent discovery</h2><p class="section-description">Search configured indexers without adding anything to the library.</p></div>
-              <span id="discovery-count" class="pill">No search</span>
+              <div class="source-actions">
+                <span id="discovery-count" class="pill">No search</span>
+                <button class="button secondary" id="manage-indexers" type="button">Manage indexers</button>
+              </div>
             </div>
             <form id="discovery-form" class="search-form">
               <label>Search terms<input id="discovery-query" type="search" maxlength="512" placeholder="Artist, album, author or book" autocomplete="off" required></label>
@@ -356,6 +360,61 @@
         </section>
 
         <section class="dashboard-page" data-page-panel="settings" hidden>
+          <section class="panel" id="indexer-settings" aria-labelledby="indexer-title">
+            <div class="section-heading">
+              <div><p class="eyebrow">INDEXERS</p><h2 id="indexer-title" tabindex="-1">Torrent discovery</h2>
+                <p class="section-description">Connect Jackett or Prowlarr to search from Sources.</p>
+              </div>
+              <div class="source-actions">
+                <button class="button ghost" type="button" id="reload-indexers">Reload</button>
+                <button class="button secondary" type="button" id="edit-defaults" disabled>Search defaults</button>
+                <button class="button primary" type="button" id="add-connection" disabled>Add connection</button>
+              </div>
+            </div>
+            <div class="source-list" id="indexer-connections"></div>
+            <p class="form-message" id="indexer-message" role="status"></p>
+
+            <dialog id="indexer-dialog" aria-labelledby="indexer-dialog-title">
+              <form autocomplete="off">
+                <p class="eyebrow">TORRENT DISCOVERY</p>
+                <h3 id="indexer-dialog-title"></h3>
+                <fieldset></fieldset>
+                <p class="form-message" role="status"></p>
+                <div class="source-actions">
+                  <button class="button secondary" type="button" id="cancel-indexer">Cancel</button>
+                  <button class="button primary" type="submit">Save changes</button>
+                </div>
+              </form>
+            </dialog>
+            <template id="connection-fields">
+              <div class="discovery-fields">
+                <label>Name<input name="displayName" required placeholder="Home"></label>
+                <label>Provider<select name="provider"><option value="jackett">Jackett</option><option value="prowlarr">Prowlarr</option></select></label>
+                <label class="wide">Torznab URL<input name="url" type="url" required placeholder="https://prowlarr.example/1/api"></label>
+                <label>API key<input name="apiKey" type="password" autocomplete="new-password"></label>
+                <label>Timeout (seconds)<input name="timeoutSeconds" type="number" min="1" max="300" required></label>
+              </div>
+              <p class="section-description">Use the Torznab endpoint without a query string. Enter a new key when changing the provider or URL.</p>
+            </template>
+            <template id="indexer-fields">
+              <div class="section-heading compact">
+                <h3>Indexers</h3>
+                <button type="button" class="button secondary" id="add-indexer">Add indexer</button>
+              </div>
+              <p class="section-description">Leave the list empty to use all advertised indexers. Lower priorities run first. Optional category IDs are comma-separated, e.g. 3000 for audio or 3030 for audiobooks.</p>
+              <datalist id="indexer-options"></datalist>
+              <div id="indexer-rows"></div>
+            </template>
+            <template id="indexer-row">
+              <div class="indexer-row">
+                <label>Indexer ID<input name="indexerId" list="indexer-options" required></label>
+                <label>Priority<input name="priority" type="number" min="0" required value="0"></label>
+                <label>Categories<input name="categories" placeholder="3000, 3030"></label>
+                <button type="button" class="button ghost">Remove</button>
+              </div>
+            </template>
+          </section>
+
           <section class="panel" aria-labelledby="soulseek-settings-title">
             <div class="section-heading">
               <div><p class="eyebrow">MUSIC PROVIDER</p><h2 id="soulseek-settings-title">Soulseek via slskd</h2><p class="section-description">Peerphonic uses the slskd HTTP API as an isolated Soulseek adapter.</p></div>

@@ -149,7 +149,7 @@ const pages = {
   settings: {
     eyebrow: "SERVER CONFIGURATION",
     title: "Settings",
-    description: "Tune network behavior without restarting Peerphonic.",
+    description: "Manage indexers and transfer limits without restarting Peerphonic.",
   },
 };
 
@@ -217,6 +217,7 @@ function empty(message) {
 
 function showDashboard(visible) {
   if (!visible) {
+    showDiscoverySettings(false);
     clearDiscovery();
     discovery.form.reset();
     discovery.scopeLoaded = discovery.scopeChanged = false;
@@ -233,6 +234,7 @@ function activatePage(requestedPage) {
   const page = availablePages.includes(requestedPage) ? requestedPage : "overview";
   const metadata = pages[page];
   state.activePage = page;
+  showDiscoverySettings(page === "settings");
   if (page === "sources") loadDiscoveryScope();
   sessionStorage.setItem("peerphonic.activePage", page);
   elements.navItems.forEach((item) => {
@@ -854,13 +856,34 @@ const discoveryEndpoint = "/api/v1/discovery/searches";
 const discoveryPageSize = 50;
 let activeDiscovery = null;
 
+const showDiscoverySettings = createDiscoverySettings({
+  api,
+  defaultsEditor: editDiscoveryDefaults,
+  onSaved(filters) {
+    // Previews are bound to the settings version used to start a search.
+    if (activeDiscovery) {
+      clearDiscovery();
+      discovery.message.textContent = "Settings changed. Search again to use the new settings.";
+    }
+    discovery.scope.value = filters.scope || "music";
+    discovery.scopeLoaded = true;
+    discovery.scopeChanged = false;
+    discovery.scopeRequest = null;
+  },
+});
+
+document.querySelector("#manage-indexers").onclick = () => {
+  activatePage("settings");
+  document.querySelector("#indexer-title").focus();
+};
+
 async function loadDiscoveryScope() {
   if (discovery.scopeLoaded) return;
   discovery.scopeLoaded = true;
-  const authorization = state.authorization;
+  const request = discovery.scopeRequest = api("/api/v1/settings/discovery");
   try {
-    const { filters } = await api("/api/v1/settings/discovery");
-    if (authorization === state.authorization && !activeDiscovery && !discovery.scopeChanged && filters?.scope) {
+    const { filters } = await request;
+    if (request === discovery.scopeRequest && discovery.scopeLoaded && !activeDiscovery && !discovery.scopeChanged && filters?.scope) {
       discovery.scope.value = filters.scope;
     }
   } catch {
@@ -890,8 +913,7 @@ function clearDiscovery() {
   discovery.order.value = "desc";
 }
 
-function setDiscoveryDefaults(defaults) {
-  const fields = discovery.filters.elements;
+function setDiscoveryDefaults(defaults, fields = discovery.filters.elements) {
   fields.formats.value = (defaults.formats || []).join(", ");
   fields.collectionKind.value = defaults.collectionKind || "";
   fields.freeleechOnly.checked = Boolean(defaults.freeleechOnly);
@@ -899,9 +921,9 @@ function setDiscoveryDefaults(defaults) {
   for (const key of ["minSizeBytes", "maxSizeBytes"]) fields[key].value = defaults[key] ? defaults[key] / mebibyte : "";
 }
 
-function discoveryFilters() {
+function discoveryFilters(form = discovery.filters) {
   const params = new URLSearchParams();
-  for (const [key, raw] of new FormData(discovery.filters)) {
+  for (const [key, raw] of new FormData(form)) {
     const value = raw.trim();
     if (!value) continue;
     if (key === "indexer") {
@@ -919,17 +941,46 @@ function discoveryFilters() {
   return params;
 }
 
-function applyDiscoveryFilters() {
-  const fields = discovery.filters.elements;
+function editDiscoveryDefaults(container, defaults) {
+  const grid = document.createElement("div");
+  grid.className = "discovery-fields";
+  const scope = discovery.scope.closest("label").cloneNode(true);
+  scope.querySelector("select").removeAttribute("id");
+  scope.querySelector("select").name = "scope";
+  grid.append(scope);
+  const names = ["collectionKind", "formats", "minSizeBytes", "maxSizeBytes", "fromYear", "toYear", "minSeeders", "freeleechOnly"];
+  for (const name of names) grid.append(discovery.filters.elements[name].closest("label").cloneNode(true));
+  container.append(grid);
+  const form = container.form;
+  form.elements.scope.value = defaults.scope || "music";
+  setDiscoveryDefaults(defaults, form.elements);
+  return () => {
+    if (!validDiscoveryBounds(form.elements)) return;
+    const params = discoveryFilters(form);
+    const filters = { scope: params.get("scope"), formats: params.getAll("format"), freeleechOnly: params.has("freeleechOnly") };
+    if (params.has("collectionKind")) filters.collectionKind = params.get("collectionKind");
+    for (const key of ["minSizeBytes", "maxSizeBytes", "fromYear", "toYear", "minSeeders"]) {
+      if (params.has(key)) filters[key] = Number(params.get(key));
+    }
+    return filters;
+  };
+}
+
+function validDiscoveryBounds(fields) {
   for (const [lower, upper] of [["fromYear", "toYear"], ["minSizeBytes", "maxSizeBytes"]]) {
     const max = fields[upper];
     if (max.valueAsNumber > 0 && max.valueAsNumber < fields[lower].valueAsNumber) {
       max.setCustomValidity("The upper bound must be at least the lower bound.");
       max.reportValidity();
       max.setCustomValidity("");
-      return;
+      return false;
     }
   }
+  return true;
+}
+
+function applyDiscoveryFilters() {
+  if (!validDiscoveryBounds(discovery.filters.elements)) return;
   activeDiscovery.filters = discoveryFilters();
   readDiscovery(activeDiscovery, 0);
 }
@@ -1391,6 +1442,7 @@ async function refresh() {
     const canMonitor = allowed.has(permissions.monitoring);
     const canManageSources = allowed.has(permissions.sources);
     if (!canManageSources) {
+      showDiscoverySettings(false);
       clearDiscovery();
       discovery.form.reset();
       discovery.scopeLoaded = discovery.scopeChanged = false;

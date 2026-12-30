@@ -62,6 +62,21 @@ granted individual capabilities:
 Only administrators can assign capabilities, create administrators, or manage
 administrator accounts. Delegated user managers cannot elevate themselves.
 
+## Set up torrent discovery
+
+Open **Settings → Torrent discovery** with the `sources.manage` permission.
+Choose **Add connection** for an external Jackett or Prowlarr server. Enter
+the Torznab URL and API key, then save. **Check** refreshes server and
+authorization status. Expand the indexer list to see tracker status, search
+modes and category IDs. An unknown status means the check could not establish
+that capability.
+
+Use **Edit** or **Select indexers** to limit the selection. Leave the list
+empty to use all advertised indexers. Smaller priority numbers run first.
+Use **Search defaults** to set the initial scope and filters for everyone.
+Saving changes invalidates earlier searches. **Disable** keeps the key for
+later use. **Remove** deletes the connection and key.
+
 ## Search torrent indexers
 
 With [Jackett or Prowlarr configured](configuration.md#search-sessions), open

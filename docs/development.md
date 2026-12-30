@@ -36,7 +36,7 @@ applicable.
 ## Dashboard check
 
 ```bash
-node --check web/app.js
+node --check web/app.js && node --check web/discovery-settings.js
 ```
 
 For interactive work, serve `web/` through a proxy that forwards `/api/` and
