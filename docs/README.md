@@ -29,5 +29,7 @@ project overview in the repository root.
 
 - [Architecture](architecture.md) — core boundaries, adapters, storage, and
   provider-independent streaming.
+- [Web player design](web-player.md) — planned listener experience, motion,
+  playback integration, deployment, and release checks.
 - [Development](development.md) — repository layout, tests, image builds, and
   contribution workflow.
