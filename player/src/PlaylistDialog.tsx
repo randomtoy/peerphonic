@@ -1,3 +1,4 @@
+import { useSwipe } from "./useSwipe";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -69,6 +70,7 @@ export function PlaylistDialog({
   );
   const [lists, setLists] = useState<Playlist[]>();
   const [busy, setBusy] = useState(false);
+  const pull = useSwipe("y", undefined, busy ? undefined : close);
   const [error, setError] = useState("");
   const track = action.kind === "track" ? action.track : undefined;
   const at = action.kind === "track" ? action.queueIndex : undefined;
@@ -169,7 +171,7 @@ export function PlaylistDialog({
       }}
     >
       <div className="sheet-body">
-        <div className="sectiontop">
+        <div className="sectiontop" {...pull}>
           <h2 id="sheet-title">{title}</h2>
           <button aria-label="Закрыть" disabled={busy} onClick={close}>
             <X />

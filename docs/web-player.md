@@ -23,7 +23,7 @@ queue, one current track, and one playback position.
 | Player controls | Previous, play or pause, next, seek, elapsed time, duration, volume, mute, shuffle, repeat, and queue access. Keep controls available across views. |
 
 On wide screens, place artwork on the left, the queue on the right, and
-playback controls in a floating bar below. At container widths of 650 CSS
+playback controls in a floating bar below. At viewport widths of 700 CSS
 pixels or less, stack navigation, artwork, track details, controls, and queue.
 Keep the main controls within thumb reach. Use a compact player when browsing
 on a phone. Preserve the selected track and scroll position when returning.
@@ -31,6 +31,12 @@ on a phone. Preserve the selected track and scroll position when returning.
 Save favorites, playlists, and the queue per account. Support adding a track
 next or at the end of the queue. Offer keyboard-accessible queue actions even
 if drag and drop is added later.
+
+On phones, the mini-player keeps artwork, title, artist, playback progress,
+play/pause and next visible while browsing. The expanded player keeps its
+transport above the scrolling queue. [Touch and keyboard controls](../player/README.md#touch-and-keyboard-controls)
+provide alternatives to every swipe. Only the cover accepts horizontal
+track changes. A short or diagonal drag should leave the track unchanged.
 
 ### Playback feedback
 

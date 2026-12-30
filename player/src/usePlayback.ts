@@ -142,6 +142,7 @@ export function usePlayback(
   }
   function changeVolume(v: number) {
     if (v > 0) lastVolume.current = v;
+    audio.current!.muted = v === 0;
     audio.current!.volume = v;
     setVolume(v);
   }

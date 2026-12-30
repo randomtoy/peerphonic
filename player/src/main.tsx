@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  type CSSProperties,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   AudioLines,
@@ -36,6 +44,10 @@ import {
   update,
   type Track,
 } from "./api";
+import { Backdrop } from "./Backdrop";
+import { useSwipe } from "./useSwipe";
+import { useQueueMotion } from "./useQueueMotion";
+import { useMediaSession } from "./useMediaSession";
 import { usePlayback } from "./usePlayback";
 import { PlaylistDialog, countLabel, type Action } from "./PlaylistDialog";
 import "./style.css";
@@ -49,11 +61,12 @@ const brand = (
 const time = (v = 0) =>
   Math.floor(v / 60) + ":" + String(Math.floor(v % 60)).padStart(2, "0");
 
-function Cover({ id }: { id?: string }) {
+function Cover({ id, size = 144 }: { id?: string; size?: number }) {
   const [failed, setFailed] = useState<string>();
   return id && failed !== id ? (
     <img
-      src={media("getCoverArt", id)}
+      src={media("getCoverArt", id) + "&size=" + size}
+      draggable={false}
       alt=""
       loading="lazy"
       onError={() => setFailed(id)}
@@ -86,7 +99,9 @@ function App() {
       await session("POST", new FormData(e.currentTarget));
       const name = await session("GET");
       if (!name)
-        throw new Error("Разрешите cookie и используйте HTTPS или localhost.");
+        throw new Error(
+          "Откройте плеер по HTTPS и разрешите cookie для этого сайта.",
+        );
       setUser(name);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ошибка входа");
@@ -149,7 +164,21 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [dense, setDense] = useState(false);
+  const [dense, setDense] = useState(() => {
+    try {
+      return localStorage.getItem("peerphonic.dense") === "1";
+    } catch {
+      return false;
+    }
+  });
+  function toggleTransparency() {
+    setDense(!dense);
+    try {
+      localStorage.setItem("peerphonic.dense", dense ? "0" : "1");
+    } catch {
+      /* The preference still applies to this page. */
+    }
+  }
   const [solo, setSolo] = useState(false);
   const [saving, setSaving] = useState(false);
   const [liked, setLiked] = useState(new Map<string, boolean>());
@@ -162,9 +191,78 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
       })
       .catch(() => {});
   });
+  useMediaSession(player);
   const { current, state, queue, index } = player;
+  const progress = player.duration
+    ? Math.min(player.elapsed / player.duration, 1)
+    : 0;
+  const art = useRef<HTMLButtonElement>(null);
+  const oldArt = useRef<DOMRect | undefined>(undefined);
+  function expand(value: boolean) {
+    oldArt.current = art.current?.getBoundingClientRect();
+    setSolo(value);
+  }
+  useLayoutEffect(() => {
+    const target = art.current;
+    const from = oldArt.current;
+    oldArt.current = undefined;
+    if (
+      !target ||
+      !from ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    target.getAnimations().forEach((a) => a.cancel());
+    const rect = target.getBoundingClientRect();
+    if (!rect.width) return;
+    const dx = from.x - rect.x + (from.width - rect.width) / 2;
+    const dy = from.y - rect.y + (from.height - rect.height) / 2;
+    const style = getComputedStyle(target);
+    target.animate(
+      [
+        {
+          transform:
+            "translate(" +
+            dx +
+            "px," +
+            dy +
+            "px) scale(" +
+            from.width / rect.width +
+            ")",
+        },
+        { transform: "none" },
+      ],
+      {
+        duration: parseFloat(style.getPropertyValue("--move")),
+        easing: style.getPropertyValue("--spring").trim(),
+      },
+    );
+  }, [solo]);
   const now = view === "now" && !!current;
-  const cover = current?.coverArt ?? album?.coverArt;
+  const cover = current ? current.coverArt : album?.coverArt;
+  const browse = useRef<{ view: View; scroll: number }>({
+    view: "library",
+    scroll: 0,
+  });
+  const restoreScroll = useRef<number | null>(null);
+  const queueList = useQueueMotion(queue, index, now && !solo);
+  const coverSwipe = useSwipe(
+    "x",
+    index + 1 < queue.length ? player.next : undefined,
+    index > 0 ? player.prev : undefined,
+  );
+  const miniSwipe = useSwipe("y", () => navigate("now"));
+  const collapseSwipe = useSwipe("y", undefined, () =>
+    navigate(browse.current.view, true),
+  );
+  const openButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (view === "now" || restoreScroll.current === null) return;
+    if (loading) return;
+    window.scrollTo(0, restoreScroll.current);
+    restoreScroll.current = null;
+    openButton.current?.focus({ preventScroll: true });
+  }, [loading, view]);
   const active = !!current && (liked.get(current.id) ?? !!current.starred);
   const paused = state === "paused" || state === "error";
   const pageSize = 24;
@@ -177,12 +275,25 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
     const timer = window.setTimeout(() => setToast(""), 2500);
     return () => window.clearTimeout(timer);
   }, [toast]);
-  function navigate(next: View) {
+  function navigate(next: View, returning = false) {
+    if (next === "now" && view !== "now" && !returning)
+      browse.current = { view, scroll: window.scrollY };
+    restoreScroll.current = null;
+    if (
+      view === "now" &&
+      next !== "now" &&
+      next === browse.current.view &&
+      (returning || next === "library")
+    ) {
+      restoreScroll.current = browse.current.scroll;
+      setLoading(true);
+    }
+    if (view !== next || next === "now") window.scrollTo(0, 0);
     setSolo(false);
     setToast("");
     setError("");
     setNotice("");
-    if (next === "find") {
+    if (next === "find" && !returning) {
       if (view !== "find") previous.current = view;
       setQuery("");
     }
@@ -190,7 +301,7 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
     setView(next);
   }
   function closeSearch() {
-    navigate(previous.current);
+    navigate(previous.current, true);
     searchButton.current?.focus();
   }
   useEffect(() => {
@@ -264,11 +375,30 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
   }, [view, pageQuery, page, albumID, playlistID, retry]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (action || e.key !== "Escape") return;
+      if (action || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      if (
+        current &&
+        e.target === document.body &&
+        (e.key === " " || e.key === "ArrowLeft" || e.key === "ArrowRight")
+      ) {
+        e.preventDefault();
+        if (e.key === " ") {
+          if (!e.repeat) player.toggle();
+        } else if (player.duration)
+          player.seek(
+            Math.min(
+              player.duration,
+              Math.max(0, player.elapsed + (e.key === "ArrowRight" ? 5 : -5)),
+            ),
+          );
+        return;
+      }
+      if (e.key !== "Escape") return;
       if (view === "find") {
         e.preventDefault();
         closeSearch();
-      } else if (solo) setSolo(false);
+      } else if (solo) expand(false);
+      else if (now) navigate(browse.current.view, true);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -297,55 +427,66 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
     }
   }
   function rows(tracks: Track[], offset = 0) {
-    return tracks.slice(offset).map((t, n) => (
-      <div className="track-line" key={t.id + ":" + (n + offset)}>
-        <button
-          className="row"
-          onClick={() => {
-            player.select(tracks, n + offset);
-            navigate("now");
-          }}
-        >
-          <Cover id={t.coverArt} />
-          <span>
-            <b>{t.title}</b>
-            <small>{t.artist}</small>
-          </span>
-          <span className="time">{t.duration ? time(t.duration) : "—"}</span>
-        </button>
-        <button
-          aria-label={"Действия · " + t.title}
-          onClick={() =>
-            setAction({
-              kind: "track",
-              track: t,
-              queueIndex: now ? n + offset : undefined,
-              remove:
-                view === "playlist" && owner && playlist
-                  ? { playlist, index: n }
-                  : undefined,
-            })
-          }
-        >
-          <Ellipsis />
-        </button>
-      </div>
-    ));
+    const occurrences = new Map<string, number>();
+    return tracks.slice(offset).map((t, n) => {
+      const occurrence = occurrences.get(t.id) ?? 0;
+      occurrences.set(t.id, occurrence + 1);
+      return (
+        <div className="track-line" key={t.id + ":" + occurrence}>
+          <button
+            className="row"
+            onClick={() => {
+              player.select(tracks, n + offset);
+              navigate("now");
+            }}
+          >
+            <Cover id={t.coverArt} />
+            <span>
+              <b>{t.title}</b>
+              <small>{t.artist}</small>
+            </span>
+            <span className="time">{t.duration ? time(t.duration) : "—"}</span>
+          </button>
+          <button
+            aria-label={"Действия · " + t.title}
+            onClick={() =>
+              setAction({
+                kind: "track",
+                track: t,
+                queueIndex: now ? n + offset : undefined,
+                remove:
+                  view === "playlist" && owner && playlist
+                    ? { playlist, index: n }
+                    : undefined,
+              })
+            }
+          >
+            <Ellipsis />
+          </button>
+        </div>
+      );
+    });
   }
+  // Audio time updates should not rebuild every track and artwork element.
+  const upcoming = useMemo(
+    () => (now && !solo ? rows(queue, index + 1) : null),
+    [now, solo, queue, index],
+  );
+  const catalogRows = useMemo(
+    () => (!now ? rows(songs) : null),
+    [songs, view, owner, playlist, now],
+  );
   return (
     <main
-      className={["scene", dense ? "dense" : "", solo ? "solo" : ""].join(" ")}
+      className={[
+        "scene",
+        dense ? "dense" : "",
+        solo ? "solo" : "",
+        now ? "listening" : "browsing",
+      ].join(" ")}
     >
       <audio {...player.audioProps} />
-      {cover && (
-        <div
-          key={cover}
-          className="wall"
-          style={{
-            backgroundImage: "url(" + media("getCoverArt", cover) + ")",
-          }}
-        />
-      )}
+      <Backdrop cover={cover} />
       <header>
         {brand}
         <nav className="glass" aria-label="Разделы">
@@ -380,7 +521,7 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
             className="glass"
             aria-label="Уменьшить прозрачность"
             aria-pressed={dense}
-            onClick={() => setDense(!dense)}
+            onClick={toggleTransparency}
           >
             <Contrast />
           </button>
@@ -433,11 +574,27 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
       {now ? (
         <div className="stage">
           <section className="hero">
-            <div className="art" key={current.id}>
-              <Cover id={cover} />
-            </div>
+            <button
+              type="button"
+              className="collapse"
+              aria-label="Свернуть плеер"
+              {...collapseSwipe}
+              onClick={() => navigate(browse.current.view, true)}
+            >
+              <span />
+            </button>
+            <button
+              type="button"
+              className="art"
+              ref={art}
+              aria-label={solo ? "Вернуться к очереди" : "Открыть обложку"}
+              {...coverSwipe}
+              onClick={() => expand(!solo)}
+            >
+              <Cover id={cover} key={cover} size={960} />
+            </button>
             <div className="detail">
-              <div aria-live="polite">
+              <div aria-live="polite" key={current.id}>
                 <h1>{current.title}</h1>
                 <div className="artist">
                   {[current.artist, current.album].filter(Boolean).join(" · ")}
@@ -483,7 +640,7 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
                 </button>
               </div>
               {index + 1 < queue.length ? (
-                rows(queue, index + 1)
+                <div ref={queueList}>{upcoming}</div>
               ) : (
                 <p>Это последний трек в очереди.</p>
               )}
@@ -497,7 +654,7 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
               <Search />
               <input
                 type="search"
-                autoFocus
+                autoFocus={restoreScroll.current === null}
                 aria-label="Поиск по медиатеке"
                 placeholder="Трек, альбом или исполнитель"
                 value={query}
@@ -666,7 +823,7 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
                   Найти треки
                 </button>
               )}
-              {songs.length > 0 && <div className="songs">{rows(songs)}</div>}
+              {songs.length > 0 && <div className="songs">{catalogRows}</div>}
               <div className="albums">
                 {albums.map((a) => (
                   <button
@@ -677,7 +834,7 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
                       navigate("album");
                     }}
                   >
-                    <Cover id={a.coverArt} />
+                    <Cover id={a.coverArt} size={420} />
                     <b>{a.name}</b>
                     <small>{a.artist}</small>
                   </button>
@@ -708,11 +865,20 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
         </section>
       )}
       {current && (
-        <footer className="glass bar">
+        <footer className={now ? "glass bar" : "glass bar mini-bar"}>
           {!now && (
-            <button className="mini" onClick={() => navigate("now")}>
+            <button
+              className="mini"
+              ref={openButton}
+              {...miniSwipe}
+              onClick={() => navigate("now")}
+              aria-label={"Открыть плеер · " + current.title}
+            >
               <Cover id={current.coverArt} />
-              <b>{current.title}</b>
+              <span>
+                <b>{current.title}</b>
+                <small>{current.artist}</small>
+              </span>
             </button>
           )}
           <div className="transport">
@@ -738,15 +904,24 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
               <SkipForward />
             </button>
           </div>
+          {!now && (
+            <div className="mini-progress" aria-hidden="true">
+              <span style={{ transform: "scaleX(" + progress + ")" }} />
+            </div>
+          )}
           <div className="meter">
             <span>{time(player.elapsed)}</span>
             <input
               type="range"
               aria-label="Позиция воспроизведения"
+              aria-valuetext={
+                time(player.elapsed) + " из " + time(player.duration)
+              }
               min={0}
               max={player.duration}
               step="0.1"
               value={player.elapsed}
+              style={{ "--fill": progress * 100 + "%" } as CSSProperties}
               disabled={!player.duration}
               onChange={(e) => player.seek(e.target.valueAsNumber)}
             />
@@ -763,14 +938,16 @@ function Player({ username, exit }: { username: string; exit: () => void }) {
               max={1}
               step="0.01"
               value={player.volume}
+              style={{ "--fill": player.volume * 100 + "%" } as CSSProperties}
               onChange={(e) => player.changeVolume(e.target.valueAsNumber)}
             />
           </div>
           <button
+            className="expand"
             aria-label={solo ? "Показать очередь" : "Развернуть обложку"}
             onClick={() => {
-              navigate("now");
-              setSolo(!solo);
+              if (!now) navigate("now");
+              expand(!solo);
             }}
           >
             {solo ? <Minimize2 /> : <Maximize2 />}
