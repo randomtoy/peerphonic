@@ -172,7 +172,7 @@ func (m *MagnetImporter) run(id string) {
 	}
 
 	for {
-		result, err := m.importer.Import(m.ctx, bytes.NewReader(contents))
+		result, err := m.importer.Import(m.ctx, bytes.NewReader(contents), "")
 		if err == nil {
 			m.complete(id, result)
 			return

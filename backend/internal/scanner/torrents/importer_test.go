@@ -38,7 +38,7 @@ func TestImporterStoresMetainfoByInfoHashAndStartsScan(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "torrents")
 	scans := &scanControllerStub{}
 	importer := NewImporter(root, scans)
-	result, err := importer.Import(context.Background(), bytes.NewReader(contents))
+	result, err := importer.Import(context.Background(), bytes.NewReader(contents), "")
 	if err != nil {
 		t.Fatalf("Import() error = %v", err)
 	}
@@ -124,7 +124,7 @@ func TestImportReportsSkippedRegistrationAndAllowsRetry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cache, "Song.mp3"), []byte("audio"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := importer.Import(ctx, bytes.NewReader(data)); !errors.Is(err, errSkippedTorrent) {
+	if _, err := importer.Import(ctx, bytes.NewReader(data), ""); !errors.Is(err, errSkippedTorrent) {
 		t.Fatalf("import with blocked migration = %v, want registration failure", err)
 	}
 
@@ -134,10 +134,42 @@ func TestImportReportsSkippedRegistrationAndAllowsRetry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "unrelated.torrent"), []byte("invalid"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := importer.Import(ctx, bytes.NewReader(data)); err != nil {
+	if _, err := importer.Import(ctx, bytes.NewReader(data), ""); err != nil {
 		t.Fatalf("retry with unrelated warning: %v", err)
 	}
 	if _, err := catalog.Track(ctx, preview.Tracks[0].Track.ID); err != nil {
 		t.Fatalf("find previewed track after import: %v", err)
+	}
+}
+
+func TestImportedContentKindSurvivesReopenAndManualUpload(t *testing.T) {
+	root := t.TempDir()
+	data, _ := magnetFixture(t)
+	importer := NewImporter(root, &scanControllerStub{})
+	result, err := importer.Import(t.Context(), bytes.NewReader(data), "audiobook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importer.Import(t.Context(), bytes.NewReader(data), ""); err != nil {
+		t.Fatal(err)
+	}
+	provider, err := torrentprovider.NewStreaming(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	sources, err := provider.ManagedSources(t.Context())
+	if err != nil || len(sources) != 1 || sources[0].ContentKind != "audiobook" {
+		t.Fatalf("reopened sources: %+v %v", sources, err)
+	}
+	if err := provider.RemoveSource(t.Context(), result.SourceID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importer.Import(t.Context(), bytes.NewReader(data), ""); err != nil {
+		t.Fatal(err)
+	}
+	sources, err = provider.ManagedSources(t.Context())
+	if err != nil || len(sources) != 1 || sources[0].ContentKind != "" {
+		t.Fatalf("manual upload inherited removed classification: %+v %v", sources, err)
 	}
 }

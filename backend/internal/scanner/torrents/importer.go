@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	torrentprovider "github.com/randomtoy/peerphonic/backend/internal/adapters/providers/torrent"
+	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 	"github.com/randomtoy/peerphonic/backend/internal/scanner"
 )
@@ -27,7 +28,10 @@ func NewImporter(root string, scans scanController) *Importer {
 	return &Importer{root: root, scans: scans}
 }
 
-func (i *Importer) Import(ctx context.Context, source io.Reader) (ports.SourceImportResult, error) {
+func (i *Importer) Import(ctx context.Context, source io.Reader, kind domain.ContentKind) (ports.SourceImportResult, error) {
+	if kind != "" && kind != domain.ContentMusic && kind != domain.ContentAudiobook {
+		return ports.SourceImportResult{}, fmt.Errorf("invalid source content type")
+	}
 	contents, err := io.ReadAll(&contextReader{ctx: ctx, reader: source})
 	if err != nil {
 		return ports.SourceImportResult{}, fmt.Errorf("read torrent upload: %w", err)
@@ -40,25 +44,14 @@ func (i *Importer) Import(ctx context.Context, source io.Reader) (ports.SourceIm
 		return ports.SourceImportResult{}, fmt.Errorf("create torrent metadata directory: %w", err)
 	}
 	target := filepath.Join(i.root, metadata.InfoHash+".torrent")
-	temporary, err := os.CreateTemp(i.root, ".peerphonic-torrent-*")
-	if err != nil {
-		return ports.SourceImportResult{}, fmt.Errorf("create temporary torrent metadata: %w", err)
+	if err := i.writeMetadata(target, contents); err != nil {
+		return ports.SourceImportResult{}, err
 	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if _, err := temporary.Write(contents); err != nil {
-		temporary.Close()
-		return ports.SourceImportResult{}, fmt.Errorf("write torrent metadata: %w", err)
-	}
-	if err := temporary.Sync(); err != nil {
-		temporary.Close()
-		return ports.SourceImportResult{}, fmt.Errorf("sync torrent metadata: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return ports.SourceImportResult{}, fmt.Errorf("close torrent metadata: %w", err)
-	}
-	if err := os.Rename(temporaryPath, target); err != nil {
-		return ports.SourceImportResult{}, fmt.Errorf("commit torrent metadata: %w", err)
+	// A manual upload has no classification and preserves an existing one.
+	if kind != "" {
+		if err := i.writeMetadata(filepath.Join(i.root, metadata.InfoHash+".kind"), []byte(kind)); err != nil {
+			return ports.SourceImportResult{}, fmt.Errorf("save source content type: %w", err)
+		}
 	}
 	report, err := i.scans.ScanNow(ctx)
 	if err != nil {
@@ -73,6 +66,30 @@ func (i *Importer) Import(ctx context.Context, source io.Reader) (ports.SourceIm
 	return ports.SourceImportResult{
 		SourceID: metadata.InfoHash, Name: metadata.Name, Tracks: len(metadata.Tracks),
 	}, nil
+}
+
+func (i *Importer) writeMetadata(target string, contents []byte) error {
+	temporary, err := os.CreateTemp(i.root, ".peerphonic-torrent-*")
+	if err != nil {
+		return fmt.Errorf("create temporary torrent metadata: %w", err)
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if _, err := temporary.Write(contents); err != nil {
+		temporary.Close()
+		return fmt.Errorf("write torrent metadata: %w", err)
+	}
+	if err := temporary.Sync(); err != nil {
+		temporary.Close()
+		return fmt.Errorf("sync torrent metadata: %w", err)
+	}
+	if err := temporary.Close(); err != nil {
+		return fmt.Errorf("close torrent metadata: %w", err)
+	}
+	if err := os.Rename(temporaryPath, target); err != nil {
+		return fmt.Errorf("commit torrent metadata: %w", err)
+	}
+	return nil
 }
 
 type contextReader struct {

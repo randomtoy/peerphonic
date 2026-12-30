@@ -14,7 +14,7 @@ type SourceImportResult struct {
 }
 
 type SourceImporter interface {
-	Import(ctx context.Context, source io.Reader) (SourceImportResult, error)
+	Import(ctx context.Context, source io.Reader, kind domain.ContentKind) (SourceImportResult, error)
 }
 
 type SourceURIImporter interface {

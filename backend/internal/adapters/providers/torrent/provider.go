@@ -360,8 +360,18 @@ func (p *Provider) ManagedSources(ctx context.Context) ([]domain.ManagedSource, 
 		if closeErr != nil {
 			return nil, fmt.Errorf("close torrent metadata %q: %w", entry.Name(), closeErr)
 		}
+		kind, err := os.ReadFile(p.sourceMarkerPath(catalog.InfoHash, "kind"))
+		if err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("read source content type: %w", err)
+		}
+		var contentKind domain.ContentKind
+		switch domain.ContentKind(kind) {
+		case domain.ContentMusic, domain.ContentAudiobook:
+			contentKind = domain.ContentKind(kind)
+		}
 		result = append(result, domain.ManagedSource{
-			Provider: Name, ID: catalog.InfoHash, Name: catalog.Name, Tracks: len(catalog.Tracks),
+			ContentKind: contentKind,
+			Provider:    Name, ID: catalog.InfoHash, Name: catalog.Name, Tracks: len(catalog.Tracks),
 			Attached: p.torrentAttached(catalog.InfoHash),
 			Paused:   p.sourceMarkerExists(catalog.InfoHash, "paused"),
 			Pinned:   p.sourceMarkerExists(catalog.InfoHash, "pinned"),
@@ -418,7 +428,7 @@ func (p *Provider) RemoveSource(ctx context.Context, id string, deleteData bool)
 		}
 		return fmt.Errorf("remove torrent metadata: %w", err)
 	}
-	for _, state := range []string{"paused", "pinned"} {
+	for _, state := range []string{"paused", "pinned", "kind"} {
 		if err := os.Remove(p.sourceMarkerPath(id, state)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove torrent %s marker: %w", state, err)
 		}

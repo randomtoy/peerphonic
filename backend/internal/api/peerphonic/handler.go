@@ -66,13 +66,14 @@ type trackDownloadsResponse struct {
 }
 
 type managedSourceResponse struct {
-	Provider string `json:"provider"`
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Tracks   int    `json:"tracks"`
-	Attached bool   `json:"attached"`
-	Paused   bool   `json:"paused"`
-	Pinned   bool   `json:"pinned"`
+	ContentKind domain.ContentKind `json:"contentKind,omitempty"`
+	Provider    string             `json:"provider"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Tracks      int                `json:"tracks"`
+	Attached    bool               `json:"attached"`
+	Paused      bool               `json:"paused"`
+	Pinned      bool               `json:"pinned"`
 }
 
 type managedSourcesResponse struct {
@@ -739,7 +740,7 @@ func newHandlerWithCatalog(
 				return
 			}
 			request.Body = http.MaxBytesReader(writer, request.Body, ports.MaxTorrentMetadataBytes)
-			result, err := torrentImporter.Import(request.Context(), request.Body)
+			result, err := torrentImporter.Import(request.Context(), request.Body, "")
 			if errors.Is(err, scanner.ErrScanInProgress) {
 				http.Error(writer, "library scan is already in progress", http.StatusConflict)
 				return
@@ -815,7 +816,8 @@ func newHandlerWithCatalog(
 			response := managedSourcesResponse{Sources: make([]managedSourceResponse, 0, len(items))}
 			for _, item := range items {
 				response.Sources = append(response.Sources, managedSourceResponse{
-					Provider: item.Provider, ID: item.ID, Name: item.Name, Tracks: item.Tracks,
+					ContentKind: item.ContentKind,
+					Provider:    item.Provider, ID: item.ID, Name: item.Name, Tracks: item.Tracks,
 					Attached: item.Attached, Paused: item.Paused, Pinned: item.Pinned,
 				})
 			}

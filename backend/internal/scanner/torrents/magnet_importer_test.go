@@ -39,7 +39,7 @@ type completedImporterStub struct {
 	calls int
 }
 
-func (s *completedImporterStub) Import(_ context.Context, source io.Reader) (ports.SourceImportResult, error) {
+func (s *completedImporterStub) Import(_ context.Context, source io.Reader, _ domain.ContentKind) (ports.SourceImportResult, error) {
 	if _, err := io.ReadAll(source); err != nil {
 		return ports.SourceImportResult{}, err
 	}

@@ -82,7 +82,7 @@ type sourceManagerStub struct {
 	managementError error
 }
 
-func (s *sourceImporterStub) Import(_ context.Context, source io.Reader) (ports.SourceImportResult, error) {
+func (s *sourceImporterStub) Import(_ context.Context, source io.Reader, _ domain.ContentKind) (ports.SourceImportResult, error) {
 	contents, err := io.ReadAll(source)
 	if err != nil {
 		return ports.SourceImportResult{}, err
