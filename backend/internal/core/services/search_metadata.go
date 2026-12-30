@@ -157,6 +157,10 @@ func (m *SearchSessions) preview(ctx context.Context, data *ports.OfferMetadata,
 	if err != nil {
 		return nil, err
 	}
+	markPreviewMatches(ctx, m.catalog, &summary)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return &summary, nil
 }
 

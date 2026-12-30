@@ -16,11 +16,13 @@ import (
 	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/config"
+	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/services"
 )
 
 func TestDiscoveryMetadataAPI(t *testing.T) {
-	const torrent = "d4:infod6:lengthi1e4:name6:a.flac12:piece lengthi1e6:pieces20:01234567890123456789ee"
+	const torrent = "d4:infod5:filesld6:lengthi1e4:pathl9:01 a.flaceed6:lengthi2e4:pathl9:notes.txteee" +
+		"4:name14:Artist - Album12:piece lengthi4e6:pieces20:01234567890123456789ee"
 	var downloads atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -69,7 +71,7 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		if rec.Code != status || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s %s: got %d expected %d with no-store", method, path, rec.Code, status)
 		}
-		for _, secret := range []string{"secret-key", "private-link", "magnet:", "abcdef0123", "a.flac", "piece length"} {
+		for _, secret := range []string{"secret-key", "private-link", "magnet:", "abcdef0123", "a.flac", "piece length", "private-source", "legacy-id"} {
 			if strings.Contains(rec.Body.String(), secret) || strings.Contains(logs.String(), secret) {
 				t.Fatal("private data in response or logs")
 			}
@@ -127,8 +129,32 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 	request("POST", preview, payload(0, 1), 404)
 	request("POST", preview, `{"resultId":"a","offerId":"b","magnet":"untrusted"}`, 400)
 	if err := json.Unmarshal([]byte(request("POST", preview, payload(0, 0), 200)), &receipt); err != nil ||
-		receipt.Preview == nil || receipt.Preview.Tracks != 1 || receipt.Preview.Files != 1 || receipt.Preview.TotalBytes != 1 || receipt.NeedsPeers {
+		receipt.Preview == nil || receipt.Preview.Tracks != 1 || receipt.Preview.Files != 2 || receipt.Preview.TotalBytes != 3 || receipt.NeedsPeers ||
+		receipt.Preview.PossibleMatches != 0 || receipt.Preview.MatchesUnavailable || len(receipt.Preview.SkippedFiles) != 1 ||
+		receipt.Preview.SkippedFiles[0].Path != "notes.txt" {
 		t.Fatalf("incorrect preview: %+v, %v", receipt, err)
+	}
+	if artists, err := app.catalog.Artists(t.Context()); err != nil || len(artists) != 0 {
+		t.Fatal("preview changed the library")
+	}
+	// The payload stays in memory, but hints must follow current catalog tags.
+	track := domain.Track{
+		ID: "legacy-id", Artist: "Artist", AlbumArtist: "Artist", ArtistID: domain.CanonicalArtistID("Artist"),
+		Album: "Album", AlbumID: domain.CanonicalAlbumID("Artist", "Album"), TrackNumber: 1, Title: "A",
+	}
+	ref := domain.SourceRef{Provider: "local", Key: "private-source"}
+	if err := app.catalog.SaveTrackSource(t.Context(), domain.TrackSource{Track: track, Ref: ref}); err != nil {
+		t.Fatal(err)
+	}
+	receipt = services.MetadataReceipt{}
+	if err := json.Unmarshal([]byte(request("POST", preview, payload(0, 0), 200)), &receipt); err != nil ||
+		receipt.Preview == nil || receipt.Preview.PossibleMatches != 1 || len(receipt.Preview.Albums) != 1 {
+		t.Fatalf("missing match: %+v, %v", receipt, err)
+	}
+	album := receipt.Preview.Albums[0]
+	if album.Title != "Album" || len(album.Discs) != 1 || len(album.Discs[0].Tracks) != 1 ||
+		!album.Discs[0].Tracks[0].PossibleMatch || album.Discs[0].Tracks[0].Title != "a" {
+		t.Fatalf("wrong preview contents: %+v", album)
 	}
 	consent := strings.TrimSuffix(payload(1, 1), "}") + `,"fetchPeers":true}`
 	request("POST", path, consent, 400)
@@ -158,7 +184,10 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if artists, err := app.catalog.Artists(t.Context()); err != nil || len(artists) != 0 {
-		t.Fatal("metadata retrieval changed the library")
+	if sources, err := app.catalog.Sources(t.Context(), track.ID); err != nil || len(sources) != 1 || sources[0] != ref {
+		t.Fatal("preview attached or replaced a source")
+	}
+	if tracks, err := app.catalog.TracksByAlbum(t.Context(), track.AlbumID); err != nil || len(tracks) != 1 || tracks[0].ID != track.ID || tracks[0].Title != "A" {
+		t.Fatal("preview changed library tracks")
 	}
 }

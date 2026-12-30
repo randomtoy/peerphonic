@@ -258,6 +258,19 @@ Send the same two IDs to `POST /api/v1/discovery/searches/{searchId}/preview`.
 For a torrent file, the response includes `preview.tracks`, `preview.files`
 and `preview.totalBytes`. The file count and size include non-audio files.
 
+The `preview.albums` array groups tracks by artist, album and disc. Each
+album and disc has an audio-only `sizeBytes` total. A disc or track number
+of zero means the number is unknown. A track includes its title, format and
+byte size. The optional `skippedFiles` array lists relative paths, sizes and
+reasons (`artwork` or `unsupported`) for files excluded from the track list.
+
+Peerphonic compares the inferred artist, album, title, disc and track number
+against current library metadata using the catalog's normalization rules.
+Unknown artist or album placeholders are excluded. Each matching file gets
+`possibleMatch: true` and contributes to `possibleMatches`. Formats and file
+sizes do not affect matching. If a catalog lookup fails, `matchesUnavailable`
+is true and no partial matches are reported. Preview never merges tracks.
+
 A magnet initially returns `needsPeers: true`. After explicit consent, repeat
 the request with the same IDs and `"fetchPeers": true`. Selecting a different
 offer invalidates that confirmation (HTTP 409). Cancel the HTTP request to
