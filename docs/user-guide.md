@@ -76,6 +76,16 @@ keeps the results already received. **Previous** and **Next** browse these
 results without sending new queries to indexers. Searching alone does not
 add anything to the library.
 
+Use **Filters** to narrow the current results by content type, collection,
+indexer, format, size, year, author, series, seeders or freeleech. Enter
+multiple formats separated by commas to match any of them. **Apply filters**
+returns to the first page. **Clear filters** also removes the saved defaults
+for this search. The next search starts with the server defaults again.
+
+**Sort by** and **Order** apply to all received results. Relevance is the
+default, with more seeders breaking ties. Missing values sort last. The
+content type and format are estimates from indexer listings.
+
 ## Add a torrent source
 
 Open **Sources**, then upload a `.torrent` file or paste a magnet link. Importing

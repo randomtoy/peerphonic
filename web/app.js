@@ -192,8 +192,8 @@ function api(path, options = {}) {
   });
 }
 
-function formatBytes(value = 0) {
-  const units = ["B", "KB", "MB", "GB", "TB"];
+function formatBytes(value = 0, binaryLabels = false) {
+  const units = binaryLabels ? ["B", "KiB", "MiB", "GiB", "TiB"] : ["B", "KB", "MB", "GB", "TB"];
   let size = Number(value) || 0;
   let unit = 0;
   while (Math.abs(size) >= 1024 && unit < units.length - 1) {
@@ -219,6 +219,7 @@ function showDashboard(visible) {
   if (!visible) {
     clearDiscovery();
     discovery.form.reset();
+    discovery.scopeLoaded = discovery.scopeChanged = false;
   }
   elements.loginPanel.hidden = visible;
   elements.dashboard.hidden = !visible;
@@ -232,6 +233,7 @@ function activatePage(requestedPage) {
   const page = availablePages.includes(requestedPage) ? requestedPage : "overview";
   const metadata = pages[page];
   state.activePage = page;
+  if (page === "sources") loadDiscoveryScope();
   sessionStorage.setItem("peerphonic.activePage", page);
   elements.navItems.forEach((item) => {
     if (item.dataset.page === page) item.setAttribute("aria-current", "page");
@@ -821,6 +823,13 @@ function renderSoulseekAlbumPreview(article, album, sourceId) {
 
 const discovery = {
   form: document.querySelector("#discovery-form"),
+  scopeLoaded: false,
+  scopeChanged: false,
+  controls: document.querySelector("#discovery-controls"),
+  sort: document.querySelector("#discovery-sort"),
+  order: document.querySelector("#discovery-order"),
+  filters: document.querySelector("#discovery-filters"),
+  filterCount: document.querySelector("#discovery-filter-count"),
   query: document.querySelector("#discovery-query"),
   scope: document.querySelector("#discovery-scope"),
   cancel: document.querySelector("#discovery-cancel"),
@@ -836,6 +845,20 @@ const discoveryEndpoint = "/api/v1/discovery/searches";
 const discoveryPageSize = 50;
 let activeDiscovery = null;
 
+async function loadDiscoveryScope() {
+  if (discovery.scopeLoaded) return;
+  discovery.scopeLoaded = true;
+  const authorization = state.authorization;
+  try {
+    const { filters } = await api("/api/v1/settings/discovery");
+    if (authorization === state.authorization && !activeDiscovery && !discovery.scopeChanged && filters?.scope) {
+      discovery.scope.value = filters.scope;
+    }
+  } catch {
+    // The scope selector remains usable if defaults are unavailable.
+  }
+}
+
 function clearDiscovery() {
   const previous = activeDiscovery;
   activeDiscovery = null;
@@ -850,19 +873,72 @@ function clearDiscovery() {
   discovery.count.textContent = "No search";
   discovery.sources.replaceChildren();
   discovery.results.replaceChildren();
-  discovery.cancel.hidden = discovery.pages.hidden = true;
+  discovery.controls.hidden = discovery.cancel.hidden = discovery.pages.hidden = true;
+  discovery.filters.reset();
+  discovery.filters.elements.indexer.length = 1;
+  discovery.sort.value = "relevance";
+  discovery.order.value = "desc";
+}
+
+function setDiscoveryDefaults(defaults) {
+  const fields = discovery.filters.elements;
+  fields.formats.value = (defaults.formats || []).join(", ");
+  fields.collectionKind.value = defaults.collectionKind || "";
+  fields.freeleechOnly.checked = Boolean(defaults.freeleechOnly);
+  for (const key of ["minSeeders", "fromYear", "toYear"]) fields[key].value = defaults[key] || "";
+  for (const key of ["minSizeBytes", "maxSizeBytes"]) fields[key].value = defaults[key] ? defaults[key] / mebibyte : "";
+}
+
+function discoveryFilters() {
+  const params = new URLSearchParams();
+  for (const [key, raw] of new FormData(discovery.filters)) {
+    const value = raw.trim();
+    if (!value) continue;
+    if (key === "indexer") {
+      const [connection, indexer] = JSON.parse(value);
+      params.set("connectionId", connection);
+      params.set("indexerId", indexer);
+    } else if (key === "formats") {
+      value.split(",").map((item) => item.trim()).filter(Boolean).forEach((format) => params.append("format", format));
+    } else if (key === "minSizeBytes" || key === "maxSizeBytes") {
+      params.set(key, Math.round(Number(value) * mebibyte));
+    } else {
+      params.set(key, value);
+    }
+  }
+  return params;
+}
+
+function applyDiscoveryFilters() {
+  const fields = discovery.filters.elements;
+  for (const [lower, upper] of [["fromYear", "toYear"], ["minSizeBytes", "maxSizeBytes"]]) {
+    const max = fields[upper];
+    if (max.valueAsNumber > 0 && max.valueAsNumber < fields[lower].valueAsNumber) {
+      max.setCustomValidity("The upper bound must be at least the lower bound.");
+      max.reportValidity();
+      max.setCustomValidity("");
+      return;
+    }
+  }
+  activeDiscovery.filters = discoveryFilters();
+  readDiscovery(activeDiscovery, 0);
 }
 
 function renderDiscovery(search, view) {
   search.running = view.state === "running";
   search.expiresAt = Date.parse(view.expiresAt);
+  discovery.controls.hidden = !view.sources.length;
+  const applied = new Set(search.filters.keys());
+  applied.delete("connectionId");
+  discovery.filterCount.textContent = applied.size ? `(${applied.size} active)` : "";
   discovery.cancel.hidden = !search.running;
   discovery.cancel.disabled = false;
   discovery.count.textContent = `${view.total} result${view.total === 1 ? "" : "s"}`;
+  const emptyMessage = view.sources.some((source) => source.count) ? "No results match the filters." : "No results found.";
   const messages = {
     running: "Searching…",
     cancelled: "Search cancelled.",
-    completed: view.total ? "Search complete." : "No results found.",
+    completed: view.total ? "Search complete." : emptyMessage,
     failed: "All indexers failed.",
   };
   discovery.message.classList.toggle("error", view.state === "failed");
@@ -872,6 +948,13 @@ function renderDiscovery(search, view) {
     const item = document.createElement("li");
     item.className = source.state === "failed" ? "pill failed" : "pill";
     const name = [source.connectionName, source.indexerId].filter(Boolean).join(" / ");
+    if (source.indexerId) {
+      const key = JSON.stringify([source.connectionId, source.indexerId]);
+      if (!search.indexers.has(key)) {
+        discovery.filters.elements.indexer.add(new Option(name, key));
+        search.indexers.add(key);
+      }
+    }
     const detail = source.failure ? source.failure.replaceAll("_", " ") : source.state;
     item.textContent = `${name} · ${detail}${source.state === "completed" ? " · " + source.count : ""}`;
     return item;
@@ -879,11 +962,14 @@ function renderDiscovery(search, view) {
   const kinds = { music: "Music", audiobook: "Audiobook", unknown: "Unknown" };
   discovery.results.innerHTML = view.results.map((result) => {
     const offers = result.offers.map((offer) => {
-      const size = offer.sizeBytes == null ? "" : formatBytes(offer.sizeBytes);
+      const size = offer.sizeBytes == null ? "" : formatBytes(offer.sizeBytes, true);
       const label = offer.indexerName || [connections.get(offer.connectionId), offer.indexerId].filter(Boolean).join(" / ");
-      return [label, size].filter(Boolean).join(" · ");
+      const seeders = offer.seeders == null ? "" : `${offer.seeders} seeder${offer.seeders === 1 ? "" : "s"}`;
+      const date = offer.publishedAt ? new Date(offer.publishedAt).toLocaleDateString() : "";
+      return [label, offer.format?.toUpperCase(), size, seeders, offer.freeleech && "Freeleech", date].filter(Boolean).join(" · ");
     });
-    const details = [result.artist || result.author, result.series, result.year, ...offers].filter(Boolean);
+    const collection = result.collectionKind === "unknown" ? "" : result.collectionKind.replaceAll("_", " ");
+    const details = [collection, result.artist || result.author, result.series, result.year, ...offers].filter(Boolean);
     return `<article class="source-row"><div class="source-copy">
       <h3>${escapeHTML(result.title)}</h3>
       <p class="source-meta">${details.map((detail) => `<span>${escapeHTML(detail)}</span>`).join("")}</p>
@@ -916,7 +1002,13 @@ async function readDiscovery(search, offset = search.offset, cancel = false) {
   try {
     if (cancel) await api(search.path, { method: "DELETE" });
     if (search !== activeDiscovery || request !== search.request) return;
-    const view = await api(`${search.path}?offset=${offset}&limit=${discoveryPageSize}`);
+    const params = new URLSearchParams(search.filters);
+    if (!params.size) params.set("defaults", "false");
+    params.set("sort", discovery.sort.value);
+    params.set("order", discovery.order.value);
+    params.set("offset", offset);
+    params.set("limit", discoveryPageSize);
+    const view = await api(`${search.path}?${params}`);
     if (search !== activeDiscovery || request !== search.request) return;
     search.offset = offset;
     renderDiscovery(search, view);
@@ -932,7 +1024,7 @@ async function startDiscovery() {
     discovery.message.textContent = "Enter search terms.";
     return;
   }
-  const search = { offset: 0, request: 0, running: true };
+  const search = { offset: 0, request: 0, running: true, indexers: new Set() };
   activeDiscovery = search;
   discovery.message.textContent = "Starting search…";
   const authorization = state.authorization;
@@ -949,6 +1041,8 @@ async function startDiscovery() {
       }
       return;
     }
+    setDiscoveryDefaults(view.defaults || {});
+    search.filters = discoveryFilters();
     renderDiscovery(search, view);
   } catch (error) {
     discoveryError(search, error);
@@ -959,7 +1053,21 @@ discovery.form.addEventListener("submit", (event) => {
   event.preventDefault();
   startDiscovery();
 });
+discovery.filters.addEventListener("submit", (event) => {
+  event.preventDefault();
+  applyDiscoveryFilters();
+});
+document.querySelector("#discovery-clear").addEventListener("click", () => {
+  discovery.filters.reset();
+  applyDiscoveryFilters();
+});
+discovery.sort.addEventListener("change", () => {
+  discovery.order.value = discovery.sort.value === "title" ? "asc" : "desc";
+  readDiscovery(activeDiscovery, 0);
+});
+discovery.order.addEventListener("change", () => readDiscovery(activeDiscovery, 0));
 discovery.scope.addEventListener("change", () => {
+  discovery.scopeChanged = true;
   if (activeDiscovery) startDiscovery();
 });
 discovery.cancel.addEventListener("click", () => {
@@ -982,6 +1090,7 @@ async function refresh() {
     if (!canManageSources) {
       clearDiscovery();
       discovery.form.reset();
+      discovery.scopeLoaded = discovery.scopeChanged = false;
     }
     const canSearchSoulseek = allowed.has(permissions.soulseekSearch);
     const canManageUsers = allowed.has(permissions.users);
