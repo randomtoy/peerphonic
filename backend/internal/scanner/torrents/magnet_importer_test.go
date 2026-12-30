@@ -237,6 +237,8 @@ func TestManualMagnetJournalProtectsPrivateParametersAcrossRestarts(t *testing.T
 
 	// A pre-upgrade journal must be rewritten before a worker can resume.
 	job.Name = "https://proxy.invalid/download?apikey=private-key"
+	job.State = domain.SourceImportStateFailed
+	job.Error = "fetch https://tracker.invalid/private-passkey failed"
 	legacy, err := json.Marshal(journalRecord{importRecord: importRecord{Import: job}, LegacyURI: uri})
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +246,16 @@ func TestManualMagnetJournalProtectsPrivateParametersAcrossRestarts(t *testing.T
 	if err := os.WriteFile(path, legacy, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	open(&magnetFetcherStub{block: true}).Close()
+	migrated := open(&magnetFetcherStub{block: true})
+	failure := waitForImportState(t, migrated, domain.SourceImportStateFailed)
+	if failure.Name != "" || failure.Error != "could not import torrent metadata" {
+		t.Fatal("legacy name or private fetch error exposed")
+	}
+	check(true)
+	if _, err := migrated.RetrySourceImport(ctx, failure.ID, failure.UpdatedAt, failure.RetryFrom); err != nil {
+		t.Fatal(err)
+	}
+	migrated.Close()
 	check(true)
 
 	key := filepath.Join(root, ".test-key")

@@ -399,6 +399,10 @@ func (m *Importer) load() error {
 		cleanName := importName(record.Import.Name)
 		rewrite := stored.LegacyURI != "" || record.Import.Name != cleanName
 		record.Import.Name = cleanName
+		// Old manual jobs could include raw fetch errors with signed tracker URLs.
+		if stored.LegacyURI != "" && record.Import.Error != "" {
+			record.Import.Error = "could not import torrent metadata"
+		}
 		switch {
 		case record.File != nil:
 			// A saved file is sufficient for all future scan attempts.
