@@ -183,3 +183,84 @@ func TestConfirmationCanRetryCancelledCheckWithoutChangingKnownType(t *testing.T
 		}
 	})
 }
+
+func TestConflictingPageInvalidatesReviewedClassification(t *testing.T) {
+	for _, phase := range []string{"before confirmation", "during confirmation", "after confirmation"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var calls int
+				var more func()
+				provider := metadataIndexers{
+					fakeIndexers: func(id string) searchFunc {
+						return func(_ context.Context, _ domain.CollectionSearchQuery, cursor string, _ int) (ports.CollectionSearchPage, error) {
+							item := domain.DiscoveredCollection{ID: "merged", Offers: []domain.SourceOffer{{Ref: domain.OfferRef{ConnectionID: ManagedJackettID, IndexerID: id, Key: "offer" + cursor}}}}
+							item.ContentKind = domain.ContentMusic
+							next := "second"
+							if cursor != "" {
+								item.ContentKind = domain.ContentAudiobook
+								next = ""
+							}
+							return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{item}, NextCursor: next}, nil
+						}
+					},
+					resolve: func(context.Context, domain.OfferRef) (ports.OfferMetadata, error) {
+						calls++
+						if phase == "during confirmation" && calls == 2 {
+							more()
+						}
+						return ports.OfferMetadata{Torrent: []byte("valid")}, nil
+					},
+				}
+				m, owner := sessionsWithProvider(t, []string{"one"}, provider)
+				rec := &importRecorder{}
+				m.importers.Files = rec
+				m.previewer = previewFetcher(nil)
+				ctx := t.Context()
+				start, err := m.Start(ctx, owner, domain.CollectionSearchQuery{Scope: domain.SearchAllCollections, Text: "Winter"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				view, err := m.Poll(owner, start.ID, SearchOptions{Limit: 10})
+				if err != nil || len(view.Results) != 1 {
+					t.Fatalf("first page: %+v %v", view, err)
+				}
+				id := view.Results[0].Offers[0].ID
+				more = func() {
+					if _, err := m.LoadMore(owner, start.ID, 1); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+				}
+				preview, err := m.Preview(ctx, owner, start.ID, "merged", id, false)
+				if err != nil || preview.ContentKind != domain.ContentMusic {
+					t.Fatalf("preview: %+v %v", preview, err)
+				}
+				if phase == "before confirmation" {
+					more()
+				}
+				_, err = m.ConfirmPreview(ctx, owner, start.ID, "merged", id, preview.PreviewID, "")
+				if phase == "after confirmation" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					more()
+					_, err = m.ImportPreview(ctx, owner, start.ID, "merged", id, preview.PreviewID)
+				}
+				if !errors.Is(err, ErrStalePreview) || rec.files != 0 {
+					t.Fatalf("accepted stale classification: %v, imports %d", err, rec.files)
+				}
+				fresh, err := m.Preview(ctx, owner, start.ID, "merged", id, false)
+				if err != nil || fresh.ContentKind != domain.ContentUnknown {
+					t.Fatalf("new preview: %+v %v", fresh, err)
+				}
+				if _, err := m.ConfirmPreview(ctx, owner, start.ID, "merged", id, fresh.PreviewID, domain.ContentAudiobook); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := m.ImportPreview(ctx, owner, start.ID, "merged", id, fresh.PreviewID); err != nil || rec.kind != domain.ContentAudiobook {
+					t.Fatalf("reviewed choice: %+v %v", rec, err)
+				}
+			})
+		})
+	}
+}

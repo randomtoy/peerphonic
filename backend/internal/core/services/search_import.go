@@ -59,12 +59,15 @@ func (m *SearchSessions) importSelection(ctx context.Context, s *searchSession, 
 	if sel.data.MagnetURI != "" {
 		receipt.Kind = "magnet"
 	}
+	if len(sel.data.Torrent) > 0 && sha256.Sum256(sel.data.Torrent) != sel.digest {
+		s.prepared = preparedOffer{}
+		return MetadataReceipt{}, ErrPreviewChanged
+	}
+	if m.resultKind(s, resultID) != sel.listedKind {
+		return MetadataReceipt{}, ErrStalePreview
+	}
 	switch {
 	case len(sel.data.Torrent) > 0:
-		if sha256.Sum256(sel.data.Torrent) != sel.digest {
-			s.prepared = preparedOffer{}
-			return MetadataReceipt{}, ErrPreviewChanged
-		}
 		if m.importers.Files == nil {
 			return MetadataReceipt{}, ports.ErrUnsupportedSearch
 		}

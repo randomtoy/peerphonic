@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -38,6 +39,7 @@ type preparedOffer struct {
 	data        ports.OfferMetadata
 	previewID   string
 	digest      [sha256.Size]byte
+	listedKind  domain.ContentKind // separate from the user's choice for an unknown result
 	contentKind domain.ContentKind
 	confirmed   bool
 }
@@ -81,10 +83,6 @@ func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, search
 		m.mu.Unlock()
 		return MetadataReceipt{}, ports.ErrNotFound
 	}
-	kind := s.results[s.positions[resultID]].ContentKind
-	if kind == "" {
-		kind = domain.ContentUnknown
-	}
 	m.wg.Add(1)
 	m.mu.Unlock()
 	defer m.wg.Done()
@@ -118,7 +116,11 @@ func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, search
 		// commits a file, an unrelated settings change cannot undo that.
 		return m.importSelection(ctx, s, resultID, offer.ID, request.previewID)
 	}
+	kind := m.resultKind(s, resultID)
 	selected := s.prepared
+	if request.action == confirmPreview && selected.listedKind != kind {
+		return MetadataReceipt{}, ErrStalePreview
+	}
 	receipt, err := m.processSelection(ctx, s.search, current, resultID, offer, kind, request, &selected)
 	if err != nil {
 		if errors.Is(err, ErrPreviewChanged) {
@@ -139,9 +141,19 @@ func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, search
 	if err := ctx.Err(); err != nil {
 		return MetadataReceipt{}, err
 	}
+	if (receipt.Preview != nil || receipt.Confirmed) && m.resultKind(s, resultID) != kind {
+		return MetadataReceipt{}, ErrStalePreview
+	}
 	s.prepared = selected
 	receipt.SizeBytes = len(selected.data.Torrent)
 	return receipt, nil
+}
+
+// Later pages can change the classification while metadata I/O is in flight.
+func (m *SearchSessions) resultKind(s *searchSession, resultID string) domain.ContentKind {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return cmp.Or(s.results[s.positions[resultID]].ContentKind, domain.ContentUnknown)
 }
 
 func (m *SearchSessions) processSelection(
@@ -178,6 +190,7 @@ func (m *SearchSessions) processSelection(
 		if receipt.Preview != nil {
 			selected.previewID = rand.Text()
 			selected.digest = sha256.Sum256(selected.data.Torrent)
+			selected.listedKind = kind
 			selected.contentKind = kind
 			selected.confirmed = false
 		}
