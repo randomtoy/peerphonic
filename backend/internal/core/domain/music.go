@@ -139,6 +139,7 @@ type PlayQueue struct {
 }
 
 type TrackSource struct {
+	ContentKind ContentKind
 	// PreviousTrackID identifies a superseded provisional identity for this same source.
 	PreviousTrackID string `json:"-"`
 	Track           Track

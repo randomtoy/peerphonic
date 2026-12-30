@@ -90,7 +90,12 @@ func (s *Scanner) Scan(ctx context.Context) (scanner.Report, error) {
 		if infoErr != nil {
 			warnings = append(warnings, scanner.Warning{Path: path, Err: infoErr})
 		}
+		kind, err := metadata.StoredContentKind(s.root)
+		if err != nil {
+			return err
+		}
 		for _, track := range metadata.Tracks {
+			track.ContentKind = kind
 			if _, exists := seen[track.Ref.Key]; exists {
 				continue
 			}

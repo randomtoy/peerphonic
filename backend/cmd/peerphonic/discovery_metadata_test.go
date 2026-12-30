@@ -289,4 +289,20 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		sources[0].ID != imported.Import.SourceID || sources[0].ContentKind != domain.ContentAudiobook || sources[0].Attached {
 		t.Fatalf("audiobook lost after restart: %+v, %v", sources, err)
 	}
+
+	if tracks, err := app.catalog.TracksByAlbum(t.Context(), track.AlbumID); err != nil || len(tracks) != 1 || tracks[0].Title != "b" {
+		t.Fatalf("chapter lost on rescan: %+v %v", tracks, err)
+	}
+	rec := httptest.NewRecorder()
+	app.handler.ServeHTTP(rec, httptest.NewRequest("GET", "/rest/getRandomSongs.view?u=admin&p=admin&f=json", nil))
+	var result struct {
+		Response struct {
+			Status      string
+			RandomSongs *struct{ Song []json.RawMessage }
+		} `json:"subsonic-response"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Response.Status != "ok" ||
+		result.Response.RandomSongs == nil || len(result.Response.RandomSongs.Song) != 0 {
+		t.Fatalf("expected empty music selection after restart: %s", rec.Body.String())
+	}
 }

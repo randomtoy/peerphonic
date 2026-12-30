@@ -330,6 +330,21 @@ func (p *Provider) Transfers(ctx context.Context) ([]domain.SourceTransfer, erro
 	return transfers, nil
 }
 
+// StoredContentKind reads the classification saved alongside imported metadata.
+// Manual imports without a marker keep their original, unspecified type.
+func (c Catalog) StoredContentKind(root string) (domain.ContentKind, error) {
+	data, err := os.ReadFile(filepath.Join(root, c.InfoHash+".kind"))
+	if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("read source content type: %w", err)
+	}
+	switch kind := domain.ContentKind(data); kind {
+	case domain.ContentMusic, domain.ContentAudiobook:
+		return kind, nil
+	default:
+		return "", nil
+	}
+}
+
 func (p *Provider) ManagedSources(ctx context.Context) ([]domain.ManagedSource, error) {
 	p.operation.RLock()
 	defer p.operation.RUnlock()
@@ -360,14 +375,9 @@ func (p *Provider) ManagedSources(ctx context.Context) ([]domain.ManagedSource, 
 		if closeErr != nil {
 			return nil, fmt.Errorf("close torrent metadata %q: %w", entry.Name(), closeErr)
 		}
-		kind, err := os.ReadFile(p.sourceMarkerPath(catalog.InfoHash, "kind"))
-		if err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("read source content type: %w", err)
-		}
-		var contentKind domain.ContentKind
-		switch domain.ContentKind(kind) {
-		case domain.ContentMusic, domain.ContentAudiobook:
-			contentKind = domain.ContentKind(kind)
+		contentKind, err := catalog.StoredContentKind(p.metadataRoot)
+		if err != nil {
+			return nil, err
 		}
 		result = append(result, domain.ManagedSource{
 			ContentKind: contentKind,
