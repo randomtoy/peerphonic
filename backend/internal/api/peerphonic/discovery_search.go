@@ -87,6 +87,7 @@ func RegisterDiscoverySearches(mux *http.ServeMux, searches *services.SearchSess
 	routes.HandleFunc("POST "+endpoint+"/{searchId}/more", handler)
 	routes.HandleFunc("POST "+endpoint+"/{searchId}/metadata", discoveryMetadataHandler(searches, authenticator, false))
 	routes.HandleFunc("POST "+endpoint+"/{searchId}/preview", discoveryMetadataHandler(searches, authenticator, true))
+	routes.HandleFunc("POST "+endpoint+"/{searchId}/confirm", discoveryConfirmationHandler(searches, authenticator))
 	routes.HandleFunc("GET "+endpoint+"/{searchId}", handler)
 	routes.HandleFunc("DELETE "+endpoint+"/{searchId}", handler)
 	mux.Handle(endpoint, routes)

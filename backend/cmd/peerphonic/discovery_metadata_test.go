@@ -24,6 +24,7 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 	const torrent = "d4:infod5:filesld6:lengthi1e4:pathl9:01 a.flaceed6:lengthi2e4:pathl9:notes.txteee" +
 		"4:name14:Artist - Album12:piece lengthi4e6:pieces20:01234567890123456789ee"
 	var downloads atomic.Int32
+	var changed atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if q.Get("apikey") != "secret-key" {
@@ -37,7 +38,11 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 			if q.Get("link") != "private-link" {
 				t.Error("wrong download")
 			}
-			io.WriteString(w, torrent)
+			if changed.Load() {
+				io.WriteString(w, strings.Replace(torrent, "01 a.flac", "01 b.flac", 1))
+			} else {
+				io.WriteString(w, torrent)
+			}
 		case q.Get("t") == "caps":
 			io.WriteString(w, `<caps><searching><search available="yes" supportedParams="q"/></searching><categories><category id="3000"/></categories></caps>`)
 		case q.Get("t") == "search":
@@ -112,6 +117,7 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		}
 		return fmt.Sprintf(`{"resultId":%q,"offerId":%q}`, view.Results[item].ID, result.Offers[0].OfferID)
 	}
+	confirm := path + "/confirm"
 	preview := path + "/preview"
 	path += "/metadata"
 	request("POST", path, `{"resultId":"a","offerId":"b","url":"http://elsewhere.invalid/"}`, 400)
@@ -130,13 +136,22 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 	request("POST", preview, `{"resultId":"a","offerId":"b","magnet":"untrusted"}`, 400)
 	if err := json.Unmarshal([]byte(request("POST", preview, payload(0, 0), 200)), &receipt); err != nil ||
 		receipt.Preview == nil || receipt.Preview.Tracks != 1 || receipt.Preview.Files != 2 || receipt.Preview.TotalBytes != 3 || receipt.NeedsPeers ||
-		receipt.Preview.PossibleMatches != 0 || receipt.Preview.MatchesUnavailable || len(receipt.Preview.SkippedFiles) != 1 ||
+		receipt.PreviewID == "" || receipt.ContentKind != domain.ContentUnknown || receipt.Preview.PossibleMatches != 0 || receipt.Preview.MatchesUnavailable || len(receipt.Preview.SkippedFiles) != 1 ||
 		receipt.Preview.SkippedFiles[0].Path != "notes.txt" {
 		t.Fatalf("incorrect preview: %+v, %v", receipt, err)
 	}
 	if artists, err := app.catalog.Artists(t.Context()); err != nil || len(artists) != 0 {
 		t.Fatal("preview changed the library")
 	}
+	confirmation := func(previewID string) string {
+		return strings.TrimSuffix(payload(0, 0), "}") + fmt.Sprintf(`,"previewId":%q,"contentKind":"music"}`, previewID)
+	}
+	first := confirmation(receipt.PreviewID)
+	request("POST", confirm, payload(0, 0), 400)
+	request("POST", confirm+"?url=other", first, 400)
+	request("POST", confirm, strings.TrimSuffix(first, "}")+`,"url":"http://elsewhere.invalid/"}`, 400)
+	request("POST", confirm, strings.Replace(first, "music", "video", 1), 422)
+	request("POST", confirm, strings.Replace(first, `,"contentKind":"music"`, "", 1), 422)
 	// The payload stays in memory, but hints must follow current catalog tags.
 	track := domain.Track{
 		ID: "legacy-id", Artist: "Artist", AlbumArtist: "Artist", ArtistID: domain.CanonicalArtistID("Artist"),
@@ -156,22 +171,47 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		!album.Discs[0].Tracks[0].PossibleMatch || album.Discs[0].Tracks[0].Title != "a" {
 		t.Fatalf("wrong preview contents: %+v", album)
 	}
+	request("POST", confirm, first, 409)
+	if downloads.Load() != 1 {
+		t.Fatal("invalid confirmation fetched metadata")
+	}
+	latest := confirmation(receipt.PreviewID)
+	var confirmed services.MetadataReceipt
+	if err := json.Unmarshal([]byte(request("POST", confirm, latest, 200)), &confirmed); err != nil ||
+		!confirmed.Confirmed || confirmed.PreviewID != receipt.PreviewID || confirmed.ContentKind != domain.ContentMusic ||
+		confirmed.Preview != nil || confirmed.SizeBytes != len(torrent) || downloads.Load() != 2 {
+		t.Fatalf("unexpected confirmation: %+v, %v", confirmed, err)
+	}
+	changed.Store(true)
+	if !strings.Contains(request("POST", confirm, latest, 409), "metadata changed") {
+		t.Fatal("changed torrent was not rejected")
+	}
+	request("POST", confirm, latest, 409)
+	receipt = services.MetadataReceipt{}
+	if err := json.Unmarshal([]byte(request("POST", preview, payload(0, 0), 200)), &receipt); err != nil ||
+		receipt.Preview == nil || receipt.PreviewID == confirmed.PreviewID || receipt.Preview.PossibleMatches != 0 ||
+		receipt.Preview.Albums[0].Discs[0].Tracks[0].Title != "b" || downloads.Load() != 4 {
+		t.Fatalf("new preview reused old bytes: %+v, %v", receipt, err)
+	}
+	updated := confirmation(receipt.PreviewID)
 	consent := strings.TrimSuffix(payload(1, 1), "}") + `,"fetchPeers":true}`
 	request("POST", path, consent, 400)
 	request("POST", preview, consent, 409)
 	receipt = services.MetadataReceipt{}
 	if err := json.Unmarshal([]byte(request("POST", preview, payload(1, 1), 200)), &receipt); err != nil ||
-		receipt.Kind != "magnet" || !receipt.NeedsPeers || receipt.Preview != nil {
+		receipt.Kind != "magnet" || receipt.PreviewID != "" || !receipt.NeedsPeers || receipt.Preview != nil {
 		t.Fatalf("missing peer confirmation: %+v, %v", receipt, err)
 	}
 	if !strings.Contains(request("POST", path, payload(1, 1), 200), `"kind":"magnet"`) {
 		t.Fatal("missing magnet indication")
 	}
+	request("POST", confirm, updated, 409)
 	request("PUT", settings, `{"version":1,"connections":[]}`, 200)
 	request("POST", preview, consent, 409)
+	request("POST", confirm, updated, 409)
 	request("POST", path, payload(1, 1), 409)
 	request("POST", path, payload(0, 0), 409)
-	if downloads.Load() != 1 {
+	if downloads.Load() != 4 {
 		t.Fatal("unexpected repeat download")
 	}
 	for _, dir := range []string{cfg.TorrentDir, cfg.CacheDir} {

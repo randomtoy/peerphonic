@@ -283,6 +283,30 @@ explicit peers, web seeds and metadata URLs from the magnet. Tracker-only
 releases need a torrent file. Preview does not request audio, write media,
 start an import or interrupt existing playback.
 
+#### Confirm a reviewed offer
+
+A completed preview returns a temporary `previewId` and `contentKind`.
+The metadata endpoint and a magnet awaiting peer consent do not issue
+preview IDs. Send the latest selection to
+`POST /api/v1/discovery/searches/{searchId}/confirm`.
+
+```json
+{"resultId":"RESULT_ID","offerId":"OFFER_ID","previewId":"PREVIEW_ID","contentKind":"music"}
+```
+
+When the preview type is `unknown`, choose `music` or `audiobook`. For a known
+type, omit the field or send the same value. An invalid choice returns HTTP
+422. The server rechecks `sources.manage`, session ownership and the discovery
+settings version. It resolves the same offer again and compares the entire
+torrent file with the reviewed bytes. For a magnet it checks the URI and
+the saved metadata without opening another peer connection.
+
+A replaced preview or changed metadata returns HTTP 409. Preview again
+before confirming. A settings change requires a new search. A timeout can
+be retried with the same IDs while the session is valid. Success returns
+`confirmed: true` and the selected type. Confirmation is held in the search
+session only and does not start an import.
+
 ## Soulseek and slskd
 
 | JSON field | Environment | CLI | Default |
