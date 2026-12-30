@@ -30,12 +30,19 @@ func TestTrustedDownloadRoutes(t *testing.T) {
 		managed  bool
 	}{
 		{jackett, "tracker", host + "/jackett/dl/tracker?path=abc%2Fdef&jackett_apikey=key", false},
+		{jackett, "tracker", host + "/jackett/dl/tracker/?jackett_apikey=key&path=abc&file=album", false},
+		{sidecar, "tracker", "http://jackett:9117/dl/tracker/?path=def", true},
 		{sidecar, "tracker", "http://jackett:9117/dl/tracker?path=def", true},
 		{prowlarr, "7", host + "/p/7/download?apikey=key&link=abc", false},
 		{prowlarr, "7", host + "/p/api/v1/indexer/7/download?link=abc", false},
 	} {
 		if !trustedDownload(tc.link, tc.conn, tc.managed, tc.id, "key") {
 			t.Errorf("rejected %s", tc.link)
+		}
+	}
+	for _, suffix := range []string{"tracker//", "tracker/../tracker/", "tracker%2F", "other/", "tracker/?jackett_apikey=other"} {
+		if trustedDownload(host+"/jackett/dl/"+suffix, jackett, false, "tracker", "key") {
+			t.Errorf("accepted Jackett route %q", suffix)
 		}
 	}
 	for _, link := range []string{

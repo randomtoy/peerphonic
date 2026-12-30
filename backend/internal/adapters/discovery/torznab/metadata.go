@@ -25,11 +25,20 @@ func trustedDownload(raw string, conn ports.DiscoveryConnection, managed bool, i
 		return false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Opaque != "" || u.Path != u.EscapedPath() || path.Clean(u.Path) != u.Path {
+	if err != nil || u.User != nil || u.Opaque != "" || u.Path != u.EscapedPath() {
 		return false
 	}
 	base, _ := url.Parse(conn.URL)
 	if u.Scheme != base.Scheme || u.Host != base.Host {
+		return false
+	}
+	// Jackett emits /dl/{indexer}/ as well as /dl/{indexer}. Validate
+	// the route without rewriting the signed URL sent to the server.
+	route := u.Path
+	if conn.Provider == "jackett" {
+		route = strings.TrimSuffix(route, "/")
+	}
+	if path.Clean(route) != route {
 		return false
 	}
 	params, err := url.ParseQuery(u.RawQuery)
@@ -53,7 +62,7 @@ func trustedDownload(raw string, conn ports.DiscoveryConnection, managed bool, i
 			}
 			prefix = parts[1][:len(parts[1])-len("/api/v2.0/indexers/")]
 		}
-		return u.Path == prefix+"/dl/"+id
+		return route == prefix+"/dl/"+id
 	case "prowlarr":
 		if !numericID.MatchString(id) {
 			return false
