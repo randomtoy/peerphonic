@@ -1,0 +1,4 @@
+{{- if and .Values.player.enabled .Values.player.ingress.enabled }}
+{{- $name := include "peerphonic.playerName" . }}
+{{- include "peerphonic.frontendIngress" (dict "root" . "name" $name "ingress" .Values.player.ingress "serviceName" $name "port" .Values.player.service.port) }}
+{{- end }}

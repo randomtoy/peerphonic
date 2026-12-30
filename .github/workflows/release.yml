@@ -68,6 +68,8 @@ jobs:
             dockerfile: deploy/Dockerfile
           - image: peerphonic-web
             dockerfile: web/Dockerfile
+          - image: peerphonic-player
+            dockerfile: player/Dockerfile
     steps:
       - name: Check out repository
         uses: actions/checkout@v7.0.1

@@ -1,0 +1,12 @@
+{{- if .Values.player.enabled }}
+{{- $upstream := printf "%s:%v" (include "peerphonic.fullname" .) .Values.peerphonic.service.port }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "peerphonic.playerName" . }}
+  labels:
+    {{- include "peerphonic.labels" . | nindent 4 }}
+data:
+  default.conf: |
+    {{- .Files.Get "files/player.conf" | replace "peerphonic:8080" $upstream | nindent 4 }}
+{{- end }}

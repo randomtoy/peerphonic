@@ -37,6 +37,34 @@ web:
       cpu: 250m
       memory: 128Mi
 
+player:
+  enabled: true
+  ingress:
+    enabled: true
+    className: traefik
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: websecure
+      traefik.ingress.kubernetes.io/router.tls: "true"
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+    hosts:
+      - host: listen.randomtoy.dev
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: peerphonic-player-tls
+        hosts:
+          - listen.randomtoy.dev
+  imagePullSecrets:
+    - name: peerphonic-ghcr
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+
 database:
   driver: postgres
   existingSecret: peerphonic-auth

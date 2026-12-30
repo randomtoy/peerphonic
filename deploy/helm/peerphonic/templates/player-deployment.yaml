@@ -1,0 +1,3 @@
+{{- if .Values.player.enabled }}
+{{- include "peerphonic.frontend" (dict "root" . "component" "player" "name" (include "peerphonic.playerName" .)) }}
+{{- end }}
