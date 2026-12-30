@@ -89,10 +89,12 @@ With [Jackett or Prowlarr configured](configuration.md#search-sessions), open
 **Sources → Torrent discovery**. Enter search terms, choose **Music**,
 **Audiobooks** or **All audio**, then select **Search**. All audio includes
 listings whose content type is still unknown. Switching modes starts a fresh
-search with the current terms.
+search with the current terms. If a result is open, confirm the new search
+or cancel to keep your selection.
 
 Results appear as each indexer responds. Check the status next to each
-indexer for failures or rate limits. **Cancel** stops unfinished requests and
+indexer for failures or rate limits. Partial results remain usable when
+other indexers fail or skip the search. **Cancel** stops unfinished requests and
 keeps the results already received. **Previous** and **Next** browse these
 results without sending new queries to indexers. Searching alone does not
 add anything to the library.

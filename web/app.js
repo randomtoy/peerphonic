@@ -874,7 +874,8 @@ const showDiscoverySettings = createDiscoverySettings({
 
 document.querySelector("#manage-indexers").onclick = () => {
   activatePage("settings");
-  document.querySelector("#indexer-title").focus();
+  document.querySelector("#indexer-title").focus({ preventScroll: true });
+  document.querySelector("#indexer-settings").scrollIntoView({ block: "start" });
 };
 
 async function loadDiscoveryScope() {
@@ -997,14 +998,22 @@ function renderDiscovery(search, view) {
   discovery.cancel.disabled = false;
   discovery.count.textContent = `${view.total} result${view.total === 1 ? "" : "s"}`;
   const emptyMessage = view.sources.some((source) => source.count) ? "No results match the filters." : "No results found.";
+  const incomplete = view.sources.filter(source => ["failed", "skipped"].includes(source.state)).length;
+  let completed = view.total ? "Search complete." : emptyMessage;
+  if (incomplete && incomplete === view.sources.length && !view.total) {
+    completed = "No indexer could complete this search. Check the statuses below.";
+  } else if (incomplete) {
+    const warning = "Some indexers failed or skipped this search.";
+    completed = view.total ? "Partial results. " + warning : warning + " " + emptyMessage;
+  }
   const messages = {
     running: view.batch > 1 ? "Loading more results…" : "Searching…",
     cancelled: "Search cancelled.",
-    completed: view.total ? "Search complete." : emptyMessage,
+    completed,
     failed: view.batch > 1 ? "Could not load more results." : "All indexers failed.",
   };
   discovery.message.classList.toggle("error", view.state === "failed");
-  discovery.message.textContent = view.sources.length ? messages[view.state] : "No indexers configured. Connect Jackett or Prowlarr to search.";
+  discovery.message.textContent = view.sources.length ? messages[view.state] : "No active indexers. Open Manage indexers to add or enable a connection.";
   const connections = new Map(view.sources.map((source) => [source.connectionId, source.connectionName]));
   discovery.sources.replaceChildren(...view.sources.map((source) => {
     const item = document.createElement("li");
@@ -1140,12 +1149,17 @@ async function loadMoreDiscovery(search) {
 
 async function startDiscovery() {
   const text = discovery.query.value.trim();
-  clearDiscovery();
   if (!text) {
+    if (activeDiscovery) discovery.scope.value = activeDiscovery.scope;
     discovery.message.textContent = "Enter search terms.";
     return;
   }
-  const search = { offset: 0, request: 0, running: true, indexers: new Set() };
+  if (activeDiscovery?.selected && !window.confirm("Start a new search and close the selected result?")) {
+    discovery.scope.value = activeDiscovery.scope;
+    return;
+  }
+  clearDiscovery();
+  const search = { scope: discovery.scope.value, offset: 0, request: 0, running: true, indexers: new Set() };
   activeDiscovery = search;
   discovery.message.textContent = "Starting search…";
   const authorization = state.authorization;
@@ -1153,7 +1167,7 @@ async function startDiscovery() {
     const view = await api(discoveryEndpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, scope: discovery.scope.value }),
+      body: JSON.stringify({ text, scope: search.scope }),
     });
     search.path = `${discoveryEndpoint}/${encodeURIComponent(view.searchId)}`;
     if (search !== activeDiscovery) {
