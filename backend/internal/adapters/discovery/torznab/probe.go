@@ -86,7 +86,8 @@ func configuredIndexers(data []byte, key string) ([]ports.IndexerSelection, bool
 	return selected, true
 }
 
-func (c *Client) Check(ctx context.Context, conn ports.DiscoveryConnection, key string, managed bool) ports.DiscoveryStatus {
+func (c *Client) Check(ctx context.Context, conn ports.DiscoveryConnection, key string, options ports.DiscoveryProbeOptions) ports.DiscoveryStatus {
+	managed := options.Managed
 	status := ports.DiscoveryStatus{ConnectionID: conn.ID, Server: ports.DiscoveryUnknown, Authorization: ports.DiscoveryUnknown, Indexers: []ports.IndexerStatus{}}
 	timeout := time.Duration(conn.TimeoutSeconds) * time.Second
 	r := endpointRoute(conn, managed)
@@ -125,6 +126,10 @@ func (c *Client) Check(ctx context.Context, conn ports.DiscoveryConnection, key 
 		wg.Go(func() {
 			for i := worker; i < len(selected); i += parallelChecks {
 				id := selected[i].ID
+				if item, ok := options.Cached[id]; ok {
+					status.Indexers[i], reached[i] = item, true
+					continue
+				}
 				probeCtx, cancel := context.WithTimeout(ctx, timeout)
 				status.Indexers[i], reached[i] = c.checkIndexer(probeCtx, conn, r, id, key, managed)
 				cancel()

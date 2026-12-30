@@ -12,12 +12,16 @@ import (
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 )
 
-const capabilityLifetime = 6 * time.Hour
+const (
+	capabilityLifetime   = 6 * time.Hour
+	capabilityRetryDelay = 30 * time.Second
+)
 
 type discoveryCheck struct {
-	status ports.DiscoveryStatus
-	done   chan struct{}
-	cancel context.CancelFunc
+	expires time.Time
+	status  ports.DiscoveryStatus
+	done    chan struct{}
+	cancel  context.CancelFunc
 }
 
 type DiscoveryChecks struct {
@@ -63,7 +67,7 @@ func (s *DiscoverySettingsService) refreshChanged(before, after ports.DiscoveryS
 			continue // Cancel any previous check along with removed connections.
 		}
 		if m.entries[c.ID] == nil || !reflect.DeepEqual(old[c.ID], c) || !bytes.Equal(before.EncryptedKeys[c.ID], after.EncryptedKeys[c.ID]) {
-			s.startCheck(after, c.ID)
+			s.startCheck(after, c.ID, false)
 		}
 		delete(old, c.ID)
 	}
@@ -74,19 +78,31 @@ func (s *DiscoverySettingsService) refreshChanged(before, after ports.DiscoveryS
 		}
 	}
 	if s.managed != nil && (m.entries[ManagedJackettID] == nil || !reflect.DeepEqual(before.JackettIndexers, after.JackettIndexers)) {
-		s.startCheck(after, ManagedJackettID)
+		s.startCheck(after, ManagedJackettID, false)
 	}
 }
 
 // startCheck requires checks.mu. Each entry has one writer. Closing done
 // publishes the result to all callers waiting for that connection.
-func (s *DiscoverySettingsService) startCheck(record ports.DiscoverySettingsRecord, id string) *discoveryCheck {
+func (s *DiscoverySettingsService) startCheck(record ports.DiscoverySettingsRecord, id string, retry bool) *discoveryCheck {
 	m := s.checks
-	if old := m.entries[id]; old != nil {
-		old.cancel()
-	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	entry := &discoveryCheck{done: make(chan struct{}), cancel: cancel, status: unknownStatus(id)}
+	options := ports.DiscoveryProbeOptions{Managed: id == ManagedJackettID}
+	if old := m.entries[id]; old != nil {
+		old.cancel()
+		if retry {
+			options.Cached = make(map[string]ports.IndexerStatus)
+			for _, item := range old.status.Indexers {
+				if item.State == ports.DiscoveryAvailable {
+					options.Cached[item.ID] = item
+				}
+			}
+			if len(options.Cached) > 0 {
+				entry.expires = old.expires // retries must not extend healthy entries
+			}
+		}
+	}
 	m.entries[id] = entry
 	if ctx.Err() != nil {
 		close(entry.done)
@@ -105,10 +121,13 @@ func (s *DiscoverySettingsService) startCheck(record ports.DiscoverySettingsReco
 		if err != nil {
 			entry.status.Authorization = ports.DiscoveryUnavailable
 		} else {
-			entry.status = m.probe.Check(ctx, conn, key, id == ManagedJackettID)
+			entry.status = m.probe.Check(ctx, conn, key, options)
 		}
 		now := m.now().UTC()
 		entry.status.CheckedAt = &now
+		if entry.expires.IsZero() {
+			entry.expires = now.Add(capabilityLifetime)
+		}
 	})
 	return entry
 }
@@ -121,7 +140,7 @@ func (m *DiscoveryChecks) cached(id string) (ports.DiscoveryStatus, bool) {
 			pending.Checking = true
 			return pending, false
 		}
-		if checked := entry.status.CheckedAt; checked != nil && m.now().Sub(*checked) < capabilityLifetime {
+		if m.now().Before(entry.expires) {
 			return entry.status, true
 		}
 	}
@@ -186,13 +205,14 @@ func (s *DiscoverySettingsService) checkConnection(ctx context.Context, actor do
 		return ports.DiscoveryStatus{}, ports.ErrNotFound
 	}
 	status, fresh := m.cached(id)
-	if fresh && !force && status.Server == ports.DiscoveryAvailable && status.Authorization != ports.DiscoveryDenied {
+	retry := fresh && !force && status.Authorization != ports.DiscoveryDenied
+	if retry && !needsCapabilityRetry(status, m.now()) {
 		m.mu.Unlock()
 		return status, nil
 	}
 	entry := m.entries[id]
 	if !status.Checking {
-		entry = s.startCheck(record, id)
+		entry = s.startCheck(record, id, retry)
 	}
 	m.mu.Unlock()
 	select {
@@ -206,6 +226,22 @@ func (s *DiscoverySettingsService) checkConnection(ctx context.Context, actor do
 		}
 		return entry.status, nil
 	}
+}
+
+func needsCapabilityRetry(status ports.DiscoveryStatus, now time.Time) bool {
+	if now.Sub(*status.CheckedAt) < capabilityRetryDelay {
+		return false
+	}
+	if status.Server != ports.DiscoveryAvailable {
+		return true
+	}
+	for _, item := range status.Indexers {
+		switch item.State {
+		case ports.DiscoveryUnavailable, ports.DiscoveryTimeout, ports.DiscoveryRateLimited, ports.DiscoveryInvalidResponse:
+			return true
+		}
+	}
+	return false
 }
 
 func checking(entry *discoveryCheck) bool {

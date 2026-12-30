@@ -58,13 +58,13 @@ func TestManagedJackettSeparatesServerAuthorizationAndTracker(t *testing.T) {
 	defer srv.Close()
 	conn := ports.DiscoveryConnection{ID: "managed", Provider: "jackett", URL: srv.URL, TimeoutSeconds: 2}
 	client := NewWithTrackerTest(jackett.New(srv.URL).Test)
-	got := client.Check(context.Background(), conn, key, true)
+	got := client.Check(context.Background(), conn, key, ports.DiscoveryProbeOptions{Managed: true})
 	if got.Server != ports.DiscoveryAvailable || got.Authorization != ports.DiscoveryAvailable || len(got.Indexers) != 2 ||
 		got.Indexers[0].Tracker != ports.DiscoveryAvailable || got.Indexers[1].Tracker != ports.DiscoveryUnavailable ||
 		got.Indexers[1].Capabilities == nil {
 		t.Fatalf("managed status: %+v", got)
 	}
-	got = client.Check(context.Background(), conn, "wrong", true)
+	got = client.Check(context.Background(), conn, "wrong", ports.DiscoveryProbeOptions{Managed: true})
 	if got.Server != ports.DiscoveryAvailable || got.Authorization != ports.DiscoveryDenied {
 		t.Fatalf("XML error: %+v", got)
 	}
@@ -94,7 +94,7 @@ func TestProwlarrIndexerStatusesAreIndependent(t *testing.T) {
 	got := NewWithTrackerTest(func(context.Context, string) ports.DiscoveryState {
 		t.Error("external server used private tracker test")
 		return ports.DiscoveryUnknown
-	}).Check(context.Background(), conn, "secret", false)
+	}).Check(context.Background(), conn, "secret", ports.DiscoveryProbeOptions{Managed: false})
 	if got.Server != ports.DiscoveryAvailable || got.Authorization != ports.DiscoveryUnknown || len(got.Indexers) != 5 {
 		t.Fatalf("status: %+v", got)
 	}
@@ -141,7 +141,7 @@ func TestExternalJackettChecksAreBounded(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
 				defer cancel()
 			}
-			got := New().Check(ctx, conn, "private", false)
+			got := New().Check(ctx, conn, "private", ports.DiscoveryProbeOptions{Managed: false})
 			if len(got.Indexers) != 1 || got.Indexers[0].State != tc.state || got.Indexers[0].Tracker != ports.DiscoveryUnknown {
 				t.Fatalf("status: %+v", got)
 			}

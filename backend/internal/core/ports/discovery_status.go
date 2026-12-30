@@ -50,8 +50,14 @@ type IndexerCapabilities struct {
 	Categories []int `json:"categories"`
 }
 
+type DiscoveryProbeOptions struct {
+	Managed bool
+	// Reuse successful capabilities when retrying a partial outage.
+	Cached map[string]IndexerStatus
+}
+
 // DiscoveryProbe reports sanitized outcomes, including partial failures.
 // Managed connections may additionally use the private sidecar API.
 type DiscoveryProbe interface {
-	Check(ctx context.Context, connection DiscoveryConnection, key string, managed bool) DiscoveryStatus
+	Check(ctx context.Context, connection DiscoveryConnection, key string, options DiscoveryProbeOptions) DiscoveryStatus
 }

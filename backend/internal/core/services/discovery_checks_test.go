@@ -3,12 +3,16 @@ package services
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/auth"
+	"github.com/randomtoy/peerphonic/backend/internal/adapters/discovery/torznab"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/storage/sqlite"
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
@@ -16,8 +20,8 @@ import (
 
 type probeFunc func(context.Context, ports.DiscoveryConnection, string, bool) ports.DiscoveryStatus
 
-func (f probeFunc) Check(ctx context.Context, c ports.DiscoveryConnection, key string, managed bool) ports.DiscoveryStatus {
-	return f(ctx, c, key, managed)
+func (f probeFunc) Check(ctx context.Context, c ports.DiscoveryConnection, key string, options ports.DiscoveryProbeOptions) ports.DiscoveryStatus {
+	return f(ctx, c, key, options.Managed)
 }
 
 func newProbeService(t *testing.T, probe probeFunc) *DiscoverySettingsService {
@@ -232,4 +236,51 @@ func TestDisabledDiscoveryConnectionRetainsKeyWithoutNetworkAccess(t *testing.T)
 	if calls.Load() != 2 {
 		t.Fatalf("got %d probes, want two", calls.Load())
 	}
+}
+
+func TestPartialCapabilityFailureRetriesOnlyFailedIndexer(t *testing.T) {
+	var healthy, flaky atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/1/api":
+			healthy.Add(1)
+		case "/2/api":
+			if flaky.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+		default:
+			t.Error("unexpected indexer")
+		}
+		io.WriteString(w, `<caps><searching><search available="yes" supportedParams="q"/></searching></caps>`)
+	}))
+	defer server.Close()
+	s := newProbeService(t, nil)
+	s.checks.probe = torznab.New()
+	start := time.Now()
+	now := start
+	s.checks.now = func() time.Time { return now }
+	actor := domain.User{Role: domain.UserRoleAdmin}
+	key := "secret"
+	view, err := s.Update(t.Context(), actor, DiscoverySettingsUpdate{Connections: []DiscoveryConnectionUpdate{{
+		DiscoveryConnection: ports.DiscoveryConnection{Name: "Library", Provider: "prowlarr", URL: server.URL + "/1/api", TimeoutSeconds: 3, Indexers: []ports.IndexerSelection{{ID: "1"}, {ID: "2"}}}, APIKey: &key,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want ports.DiscoveryState, good, bad int32) {
+		t.Helper()
+		status, err := s.CheckConnection(t.Context(), actor, view.Connections[0].ID, false)
+		if err != nil || len(status.Indexers) != 2 || status.Indexers[0].State != ports.DiscoveryAvailable ||
+			status.Indexers[1].State != want || healthy.Load() != good || flaky.Load() != bad {
+			t.Fatalf("status %+v, %v, requests %d/%d", status, err, healthy.Load(), flaky.Load())
+		}
+	}
+	check(ports.DiscoveryUnavailable, 1, 1)
+	now = start.Add(29 * time.Second)
+	check(ports.DiscoveryUnavailable, 1, 1)
+	now = start.Add(30 * time.Second)
+	check(ports.DiscoveryAvailable, 1, 2)
+	now = start.Add(6 * time.Hour)
+	check(ports.DiscoveryAvailable, 2, 3)
 }

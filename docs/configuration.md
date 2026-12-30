@@ -142,7 +142,10 @@ test its trackers. This can contact the tracker even before a search. Peerphonic
 does not call administrative endpoints on external servers.
 
 Check for `checking: true` while a probe is pending. Completed results include
-`checkedAt` and expire after six hours or on restart. Possible states include
+`checkedAt` and expire after six hours or on restart. After a temporary
+capabilities failure, the next search after 30 seconds retries the failed
+indexers. Healthy capabilities keep their original expiry. A manual check
+refreshes all indexers immediately. Possible states include
 `available`, `unavailable`, `unknown`, `disabled`, `denied`, `rate_limited`,
 `timeout` and `invalid_response`. A reachable server can still report a failed
 indexer. Use the final Torznab URL because probes do not follow redirects.
