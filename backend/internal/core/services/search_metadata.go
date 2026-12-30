@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"time"
 
@@ -19,28 +21,42 @@ const (
 	prepareOnly metadataAction = iota
 	previewOffer
 	previewWithPeers
+	confirmPreview
 )
+
+type metadataRequest struct {
+	action      metadataAction
+	previewID   string
+	contentKind domain.ContentKind
+}
 
 // Keep at most one selected payload per session. Raw bytes and magnet
 // addresses are private inputs to subsequent preview and import operations.
 type preparedOffer struct {
-	id   string
-	data ports.OfferMetadata
+	id          string
+	data        ports.OfferMetadata
+	previewID   string
+	digest      [sha256.Size]byte
+	contentKind domain.ContentKind
+	confirmed   bool
 }
 
 type MetadataReceipt struct {
-	ResultID   string                `json:"resultId"`
-	OfferID    string                `json:"offerId"`
-	Kind       string                `json:"kind"`
-	SizeBytes  int                   `json:"sizeBytes,omitempty"`
-	NeedsPeers bool                  `json:"needsPeers,omitempty"`
-	Preview    *ports.TorrentPreview `json:"preview,omitempty"`
+	PreviewID   string                `json:"previewId,omitempty"`
+	ContentKind domain.ContentKind    `json:"contentKind,omitempty"`
+	Confirmed   bool                  `json:"confirmed,omitempty"`
+	ResultID    string                `json:"resultId"`
+	OfferID     string                `json:"offerId"`
+	Kind        string                `json:"kind"`
+	SizeBytes   int                   `json:"sizeBytes,omitempty"`
+	NeedsPeers  bool                  `json:"needsPeers,omitempty"`
+	Preview     *ports.TorrentPreview `json:"preview,omitempty"`
 }
 
 // PrepareMetadata selects by public IDs only. The caller cannot supply a
 // location, credentials, a provider handle or a position in a sorted page.
 func (m *SearchSessions) PrepareMetadata(ctx context.Context, actor domain.User, searchID, resultID, offerID string) (MetadataReceipt, error) {
-	return m.metadata(ctx, actor, searchID, resultID, offerID, prepareOnly)
+	return m.metadata(ctx, actor, searchID, resultID, offerID, metadataRequest{action: prepareOnly})
 }
 
 func (m *SearchSessions) Preview(ctx context.Context, actor domain.User, searchID, resultID, offerID string, fetchPeers bool) (MetadataReceipt, error) {
@@ -48,10 +64,10 @@ func (m *SearchSessions) Preview(ctx context.Context, actor domain.User, searchI
 	if fetchPeers {
 		action = previewWithPeers
 	}
-	return m.metadata(ctx, actor, searchID, resultID, offerID, action)
+	return m.metadata(ctx, actor, searchID, resultID, offerID, metadataRequest{action: action})
 }
 
-func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, searchID, resultID, offerID string, action metadataAction) (MetadataReceipt, error) {
+func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, searchID, resultID, offerID string, request metadataRequest) (MetadataReceipt, error) {
 	m.mu.Lock()
 	s, err := m.owned(actor, searchID)
 	if err != nil {
@@ -62,6 +78,10 @@ func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, search
 	if !ok {
 		m.mu.Unlock()
 		return MetadataReceipt{}, ports.ErrNotFound
+	}
+	kind := s.results[s.positions[resultID]].ContentKind
+	if kind == "" {
+		kind = domain.ContentUnknown
 	}
 	m.wg.Add(1)
 	m.mu.Unlock()
@@ -92,34 +112,13 @@ func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, search
 		return MetadataReceipt{}, ports.ErrDiscoverySettingsConflict
 	}
 	selected := s.prepared
-	if action == previewWithPeers && (selected.id != offer.ID || selected.data.MagnetURI == "") {
-		return MetadataReceipt{}, ErrPreviewSelection
-	}
-	if selected.id != offer.ID {
-		resolver, ok := s.search.provider.(ports.OfferMetadataResolver)
-		if !ok {
-			return MetadataReceipt{}, ports.ErrUnsupportedSearch
+	receipt, err := m.processSelection(ctx, s.search, current, resultID, offer, kind, request, &selected)
+	if err != nil {
+		if errors.Is(err, ErrPreviewChanged) {
+			// A new preview must resolve the offer again.
+			s.prepared = preparedOffer{}
 		}
-		conn, key, err := settings.resolve(current, offer.Ref.ConnectionID)
-		if err != nil {
-			return MetadataReceipt{}, err
-		}
-		data, err := m.resolveMetadata(ctx, resolver, offer.Ref, conn, key)
-		if err != nil {
-			return MetadataReceipt{}, err
-		}
-		selected = preparedOffer{id: offer.ID, data: data}
-	}
-	receipt := MetadataReceipt{ResultID: resultID, OfferID: offer.ID, Kind: "torrent"}
-	if selected.data.MagnetURI != "" {
-		receipt.Kind = "magnet"
-	}
-	if action != prepareOnly {
-		receipt.Preview, err = m.preview(ctx, &selected.data, action == previewWithPeers)
-		if err != nil {
-			return MetadataReceipt{}, err
-		}
-		receipt.NeedsPeers = receipt.Preview == nil
+		return MetadataReceipt{}, err
 	}
 	// Do not publish metadata if the request expired or the selected
 	// connection changed while waiting on the indexer or peers.
@@ -135,6 +134,51 @@ func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, search
 	}
 	s.prepared = selected
 	receipt.SizeBytes = len(selected.data.Torrent)
+	return receipt, nil
+}
+
+func (m *SearchSessions) processSelection(
+	ctx context.Context, search *CollectionSearch, current ports.DiscoverySettingsRecord,
+	resultID string, offer domain.SourceOffer, kind domain.ContentKind, request metadataRequest, selected *preparedOffer,
+) (MetadataReceipt, error) {
+	if request.action == previewWithPeers && (selected.id != offer.ID || selected.data.MagnetURI == "") {
+		return MetadataReceipt{}, ErrPreviewSelection
+	}
+	receipt := MetadataReceipt{ResultID: resultID, OfferID: offer.ID, Kind: "torrent"}
+	if request.action == confirmPreview {
+		err := m.confirm(ctx, search, current, offer, request, selected)
+		if err != nil {
+			return MetadataReceipt{}, err
+		}
+		receipt.Confirmed = selected.confirmed
+	} else if selected.id != offer.ID {
+		data, err := m.loadOffer(ctx, search, current, offer.Ref)
+		if err != nil {
+			return MetadataReceipt{}, err
+		}
+		*selected = preparedOffer{id: offer.ID, data: data}
+	}
+	if selected.data.MagnetURI != "" {
+		receipt.Kind = "magnet"
+	}
+	if request.action == previewOffer || request.action == previewWithPeers {
+		summary, err := m.preview(ctx, &selected.data, request.action == previewWithPeers)
+		if err != nil {
+			return MetadataReceipt{}, err
+		}
+		receipt.Preview = summary
+		receipt.NeedsPeers = summary == nil
+		if receipt.Preview != nil {
+			selected.previewID = rand.Text()
+			selected.digest = sha256.Sum256(selected.data.Torrent)
+			selected.contentKind = kind
+			selected.confirmed = false
+		}
+	}
+	if receipt.Preview != nil || receipt.Confirmed {
+		receipt.PreviewID = selected.previewID
+		receipt.ContentKind = selected.contentKind
+	}
 	return receipt, nil
 }
 
@@ -194,7 +238,15 @@ func (s *searchSession) findOffer(resultID, offerID string) (domain.SourceOffer,
 	return domain.SourceOffer{}, false
 }
 
-func (m *SearchSessions) resolveMetadata(ctx context.Context, resolver ports.OfferMetadataResolver, ref domain.OfferRef, conn ports.DiscoveryConnection, key string) (ports.OfferMetadata, error) {
+func (m *SearchSessions) loadOffer(ctx context.Context, search *CollectionSearch, current ports.DiscoverySettingsRecord, ref domain.OfferRef) (ports.OfferMetadata, error) {
+	resolver, ok := search.provider.(ports.OfferMetadataResolver)
+	if !ok {
+		return ports.OfferMetadata{}, ports.ErrUnsupportedSearch
+	}
+	conn, key, err := search.settings.resolve(current, ref.ConnectionID)
+	if err != nil {
+		return ports.OfferMetadata{}, err
+	}
 	select {
 	case m.slots <- struct{}{}:
 		defer func() { <-m.slots }()
