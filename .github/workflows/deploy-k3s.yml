@@ -3,6 +3,12 @@ name: Deploy K3s
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/deploy-k3s.yml"
+      - ".github/scripts/*-release.sh"
+      - ".github/releases/**"
   workflow_dispatch:
 
 concurrency:
