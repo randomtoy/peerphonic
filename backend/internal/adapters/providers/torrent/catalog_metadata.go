@@ -30,10 +30,18 @@ func makeTrack(infoHash string, parts []string, size int64, extension, contentTy
 		Suffix: strings.TrimPrefix(extension, "."), ContentType: contentType,
 	}
 	track.ID = domain.CanonicalTrackID(track)
-	return domain.TrackSource{
+	source := domain.TrackSource{
 		Track: track,
 		Ref:   domain.SourceRef{Provider: Name, Key: infoHash + "/" + logicalPath},
 	}
+	if len(parts) == 3 && discNumber > 0 {
+		// Earlier versions treated each disc directory as a separate album.
+		legacy := track
+		legacy.Artist, legacy.Album, legacy.DiscNumber = directoryArtistAlbum(parts)
+		legacy.AlbumArtist = legacy.Artist
+		source.PreviousTrackID = domain.CanonicalTrackID(legacy)
+	}
+	return source
 }
 
 func logicalTrackID(infoHash, logicalPath string, size int64) string {
@@ -43,6 +51,16 @@ func logicalTrackID(infoHash, logicalPath string, size int64) string {
 }
 
 func provisionalArtistAlbum(parts []string) (artist, album string, discNumber int) {
+	if len(parts) == 3 {
+		if number, ok := discDirectoryNumber(parts[1]); ok {
+			artist, album, _ = directoryArtistAlbum([]string{parts[0], parts[2]})
+			return artist, album, number
+		}
+	}
+	return directoryArtistAlbum(parts)
+}
+
+func directoryArtistAlbum(parts []string) (artist, album string, discNumber int) {
 	root := parts[0]
 	if len(parts) == 1 {
 		root = strings.TrimSuffix(root, path.Ext(root))

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 )
 
@@ -29,15 +28,6 @@ func previewContents(catalog ParsedCatalog) ports.TorrentPreview {
 		}
 		track := catalog.Tracks[audio].Track
 		audio++
-		// A disc directly beneath an album root has no intermediate album
-		// directory. Infer its display grouping without changing stored IDs.
-		if dir, name, ok := strings.Cut(relative, "/"); ok && !strings.Contains(name, "/") {
-			if number, ok := discDirectoryNumber(dir); ok {
-				track.Artist, track.Album, _ = provisionalArtistAlbum([]string{catalog.Name, name})
-				track.DiscNumber = number
-				track.AlbumID = domain.CanonicalAlbumID(track.Artist, track.Album)
-			}
-		}
 		i, ok := albums[track.AlbumID]
 		if !ok {
 			i = len(out.Albums)

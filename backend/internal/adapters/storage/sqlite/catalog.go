@@ -173,6 +173,9 @@ func (c *Catalog) ReplaceProviderTracks(
 		return fmt.Errorf("begin catalog replacement: %w", err)
 	}
 	defer tx.Rollback()
+	if err := reconcileSourceIdentities(ctx, tx, provider, sources); err != nil {
+		return err
+	}
 	previousAlbums := make(map[string]string, len(sources))
 	previousAliases := make(map[string][]string, len(sources))
 	incomingTrackIDs := make(map[string]struct{}, len(sources))
@@ -211,10 +214,6 @@ func (c *Catalog) ReplaceProviderTracks(
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM track_sources WHERE provider = ?", provider); err != nil {
 		return fmt.Errorf("clear provider sources: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM tracks
-		WHERE NOT EXISTS (SELECT 1 FROM track_sources WHERE track_sources.track_id = tracks.id)`); err != nil {
-		return fmt.Errorf("clear orphaned tracks: %w", err)
 	}
 	trackStatement, err := tx.PrepareContext(ctx, `INSERT INTO tracks (
 		id, title, artist, artist_id, album, album_id,
@@ -291,6 +290,10 @@ func (c *Catalog) ReplaceProviderTracks(
 		for _, aliasID := range previousAliases[track.ID] {
 			albumAliases = append(albumAliases, ports.AlbumAlias{AliasID: aliasID, TrackID: track.ID})
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tracks
+		WHERE NOT EXISTS (SELECT 1 FROM track_sources WHERE track_sources.track_id = tracks.id)`); err != nil {
+		return fmt.Errorf("clear orphaned tracks: %w", err)
 	}
 	for _, alias := range albumAliases {
 		if alias.AliasID == "" || alias.TrackID == "" {

@@ -193,14 +193,14 @@ func moveTrackReferences(ctx context.Context, tx *transaction, oldID, newID stri
 		args  []any
 	}{
 		{`UPDATE track_sources SET track_id = ? WHERE track_id = ?`, []any{newID, oldID}},
-		{`INSERT OR IGNORE INTO album_alias_tracks(provider, alias_id, track_id)
-			SELECT provider, alias_id, ? FROM album_alias_tracks WHERE track_id = ?`, []any{newID, oldID}},
+		{`INSERT INTO album_alias_tracks(provider, alias_id, track_id)
+			SELECT provider, alias_id, ? FROM album_alias_tracks WHERE track_id = ? ON CONFLICT DO NOTHING`, []any{newID, oldID}},
 		{`DELETE FROM album_alias_tracks WHERE track_id = ?`, []any{oldID}},
 		{`UPDATE playlist_tracks SET track_id = ? WHERE track_id = ?`, []any{newID, oldID}},
 		{`UPDATE play_queue_tracks SET track_id = ? WHERE track_id = ?`, []any{newID, oldID}},
 		{`UPDATE play_queues SET current_track_id = ? WHERE current_track_id = ?`, []any{newID, oldID}},
 		{`UPDATE track_aliases SET track_id = ? WHERE track_id = ?`, []any{newID, oldID}},
-		{`INSERT OR REPLACE INTO track_aliases(alias_id, track_id) VALUES (?, ?)`, []any{oldID, newID}},
+		{`INSERT INTO track_aliases(alias_id, track_id) VALUES (?, ?) ON CONFLICT(alias_id) DO UPDATE SET track_id = excluded.track_id`, []any{oldID, newID}},
 		{`DELETE FROM tracks WHERE id = ?`, []any{oldID}},
 	}
 	for _, statement := range statements {
