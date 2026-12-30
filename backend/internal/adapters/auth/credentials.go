@@ -42,15 +42,37 @@ func (c *CredentialCodec) Encode(password string) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("hash password: %w", err)
 	}
+	sealed, err := c.seal(password, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return hash, sealed, nil
+}
+
+// SealAPIKey binds an API key to the connection that may use it. Password
+// tokens keep their original format and have no associated data.
+func (c *CredentialCodec) SealAPIKey(connectionID, endpoint, key string) ([]byte, error) {
+	return c.seal(key, apiKeyContext(connectionID, endpoint))
+}
+
+func (c *CredentialCodec) OpenAPIKey(connectionID, endpoint string, encrypted []byte) (string, error) {
+	plaintext, err := c.open(encrypted, apiKeyContext(connectionID, endpoint))
+	return string(plaintext), err
+}
+
+func apiKeyContext(connectionID, endpoint string) []byte {
+	return []byte("discovery-api-key\x00" + connectionID + "\x00" + endpoint)
+}
+
+func (c *CredentialCodec) seal(secret string, context []byte) ([]byte, error) {
 	nonce := make([]byte, c.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
-		return nil, nil, fmt.Errorf("create credential nonce: %w", err)
+		return nil, fmt.Errorf("create credential nonce: %w", err)
 	}
-	sealed := make([]byte, 1, 1+len(nonce)+len(password)+c.aead.Overhead())
+	sealed := make([]byte, 1, 1+len(nonce)+len(secret)+c.aead.Overhead())
 	sealed[0] = credentialVersion
 	sealed = append(sealed, nonce...)
-	sealed = c.aead.Seal(sealed, nonce, []byte(password), nil)
-	return hash, sealed, nil
+	return c.aead.Seal(sealed, nonce, []byte(secret), context), nil
 }
 
 func (c *CredentialCodec) Verify(passwordHash []byte, password string) error {
@@ -61,11 +83,15 @@ func (c *CredentialCodec) Verify(passwordHash []byte, password string) error {
 }
 
 func (c *CredentialCodec) DecryptToken(encrypted []byte) ([]byte, error) {
+	return c.open(encrypted, nil)
+}
+
+func (c *CredentialCodec) open(encrypted, context []byte) ([]byte, error) {
 	nonceSize := c.aead.NonceSize()
 	if len(encrypted) < 1+nonceSize+c.aead.Overhead() || encrypted[0] != credentialVersion {
 		return nil, errors.New("invalid encrypted credential")
 	}
-	plaintext, err := c.aead.Open(nil, encrypted[1:1+nonceSize], encrypted[1+nonceSize:], nil)
+	plaintext, err := c.aead.Open(nil, encrypted[1:1+nonceSize], encrypted[1+nonceSize:], context)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt credential: %w", err)
 	}
