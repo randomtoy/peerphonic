@@ -128,7 +128,7 @@ func TestMagnetScanRestartsWithoutFetchingAgain(t *testing.T) {
 	data, magnet := magnetFixture(t)
 	scans := &busyScanner{}
 	scans.busy.Store(true)
-	first, err := NewImporter(t.Context(), root, &magnetFetcherStub{contents: data}, nil, scans, registeredSources{})
+	first, err := newTestImporter(t, t.Context(), root, &magnetFetcherStub{contents: data}, nil, scans, registeredSources{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestLegacyScanningJobUsesSavedFile(t *testing.T) {
 	}
 	id := magnet.InfoHash.HexString()
 	job := importRecord{Import: domain.SourceImport{ID: id, SourceID: id, State: domain.SourceImportStateScanning}, URI: uri}
-	encoded, err := json.Marshal(job)
+	encoded, err := json.Marshal(journalRecord{importRecord: job, LegacyURI: uri})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestRetryReviewedMagnetRequiresExplicitFetch(t *testing.T) {
 	ctx := t.Context()
 	data, uri := magnetFixture(t)
 	root := t.TempDir()
-	first, err := NewImporter(ctx, root, nil, &magnetFetcherStub{contents: []byte("invalid")}, &scanControllerStub{}, registeredSources{})
+	first, err := newTestImporter(t, ctx, root, nil, &magnetFetcherStub{contents: []byte("invalid")}, &scanControllerStub{}, registeredSources{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestRetryReviewedMagnetRequiresExplicitFetch(t *testing.T) {
 	}
 	job := waitForImportState(t, first, domain.SourceImportStateFailed)
 	first.Close()
-	m, err := NewImporter(ctx, root, nil, &magnetFetcherStub{contents: data}, &scanControllerStub{}, registeredSources{})
+	m, err := newTestImporter(t, ctx, root, nil, &magnetFetcherStub{contents: data}, &scanControllerStub{}, registeredSources{})
 	if err != nil {
 		t.Fatal(err)
 	}

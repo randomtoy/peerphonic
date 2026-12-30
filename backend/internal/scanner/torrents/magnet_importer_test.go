@@ -3,6 +3,7 @@ package torrents
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,13 +18,15 @@ import (
 
 type magnetFetcherStub struct {
 	contents []byte
+	uri      string
 	block    bool
 	started  chan struct{}
 	once     sync.Once
 }
 
-func (s *magnetFetcherStub) FetchMagnetMetadata(ctx context.Context, _ string) ([]byte, error) {
+func (s *magnetFetcherStub) FetchMagnetMetadata(ctx context.Context, uri string) ([]byte, error) {
 	s.once.Do(func() {
+		s.uri = uri
 		if s.started != nil {
 			close(s.started)
 		}
@@ -40,7 +43,7 @@ func TestMagnetImporterCompletesAndPersistsJob(t *testing.T) {
 
 	contents, magnet := magnetFixture(t)
 	root := t.TempDir()
-	manager, err := NewImporter(
+	manager, err := newTestImporter(t,
 		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &scanControllerStub{}, registeredSources{},
 	)
 	if err != nil {
@@ -69,7 +72,7 @@ func TestMagnetImporterResumesInterruptedMetadataFetch(t *testing.T) {
 	contents, magnet := magnetFixture(t)
 	root := t.TempDir()
 	started := make(chan struct{})
-	first, err := NewImporter(
+	first, err := newTestImporter(t,
 		context.Background(), root,
 		&magnetFetcherStub{block: true, started: started}, nil, &scanControllerStub{}, registeredSources{},
 	)
@@ -86,7 +89,7 @@ func TestMagnetImporterResumesInterruptedMetadataFetch(t *testing.T) {
 	}
 	first.Close()
 
-	second, err := NewImporter(
+	second, err := newTestImporter(t,
 		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &scanControllerStub{}, registeredSources{},
 	)
 	if err != nil {
@@ -147,7 +150,7 @@ func TestReviewedMagnetResumesWithOnlyHashAndVerifiedContents(t *testing.T) {
 		root := t.TempDir()
 		scans := &scanControllerStub{}
 		started := make(chan struct{})
-		first, err := NewImporter(t.Context(), root, nil, &magnetFetcherStub{block: true, started: started}, scans, registeredSources{})
+		first, err := newTestImporter(t, t.Context(), root, nil, &magnetFetcherStub{block: true, started: started}, scans, registeredSources{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +167,7 @@ func TestReviewedMagnetResumesWithOnlyHashAndVerifiedContents(t *testing.T) {
 		}
 		first.Close()
 		record, err := os.ReadFile(filepath.Join(root, "imports", job.ID+".json"))
-		if err != nil || strings.Contains(string(record), "private-passkey") {
+		if err != nil || strings.Contains(string(record), "private-passkey") || strings.Contains(string(record), "magnet:") {
 			t.Fatal("missing job or leaked private magnet parameters")
 		}
 		data := contents
@@ -173,7 +176,7 @@ func TestReviewedMagnetResumesWithOnlyHashAndVerifiedContents(t *testing.T) {
 			data = []byte("different metadata")
 			want = domain.SourceImportStateFailed
 		}
-		second, err := NewImporter(t.Context(), root, nil, &magnetFetcherStub{contents: data}, scans, registeredSources{})
+		second, err := newTestImporter(t, t.Context(), root, nil, &magnetFetcherStub{contents: data}, scans, registeredSources{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,4 +191,83 @@ func TestReviewedMagnetResumesWithOnlyHashAndVerifiedContents(t *testing.T) {
 			t.Fatalf("kind %q, err %v, scans %d", kind, err, scans.calls)
 		}
 	}
+}
+
+func TestManualMagnetJournalProtectsPrivateParametersAcrossRestarts(t *testing.T) {
+	ctx := t.Context()
+	data, uri := magnetFixture(t)
+	magnet, err := metainfo.ParseMagnetUri(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri = "magnet:?xt=urn:btih:" + magnet.InfoHash.HexString() + "&tr=https://tracker.invalid/private-passkey&dn=https://proxy.invalid/download?apikey=private-key"
+	root := t.TempDir()
+	open := func(fetcher *magnetFetcherStub) *Importer {
+		t.Helper()
+		m, err := newTestImporter(t, ctx, root, fetcher, nil, &scanControllerStub{}, registeredSources{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(m.Close)
+		return m
+	}
+	first := open(&magnetFetcherStub{block: true})
+	job, err := first.ImportURI(ctx, uri, nil)
+	if err != nil || job.Name != "" {
+		t.Fatalf("private display name was not suppressed or import failed: %v", err)
+	}
+	first.Close()
+	path := filepath.Join(root, "imports", job.ID+".json")
+	check := func(wantSealed bool) {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, marker := range []string{"magnet:", "private-passkey", "private-key", "tracker.invalid", "proxy.invalid"} {
+			if strings.Contains(string(raw), marker) {
+				t.Fatal("private locator in import journal")
+			}
+		}
+		if strings.Contains(string(raw), "encryptedURI") != wantSealed {
+			t.Fatal("unexpected locator retention")
+		}
+	}
+	check(true)
+
+	// A pre-upgrade journal must be rewritten before a worker can resume.
+	job.Name = "https://proxy.invalid/download?apikey=private-key"
+	legacy, err := json.Marshal(journalRecord{importRecord: importRecord{Import: job}, LegacyURI: uri})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	open(&magnetFetcherStub{block: true}).Close()
+	check(true)
+
+	key := filepath.Join(root, ".test-key")
+	if err := os.Rename(key, key+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	wrongKey := open(&magnetFetcherStub{contents: data})
+	failed := waitForImportState(t, wrongKey, domain.SourceImportStateFailed)
+	if failed.RetryFrom != "" || failed.Name != "" || failed.Error != "could not open import credentials" {
+		t.Fatal("unreadable job should be isolated without contacting peers")
+	}
+	wrongKey.Close()
+	check(true)
+	if err := os.Rename(key+".saved", key); err != nil {
+		t.Fatal(err)
+	}
+
+	fetcher := &magnetFetcherStub{contents: data}
+	resumed := open(fetcher)
+	waitForImportState(t, resumed, domain.SourceImportStateReady)
+	resumed.Close()
+	if fetcher.uri != uri {
+		t.Fatal("private tracker parameters were not restored")
+	}
+	check(false)
 }

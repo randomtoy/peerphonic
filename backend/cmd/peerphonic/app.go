@@ -220,7 +220,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		}
 	}
 	previewer := torrentprovider.NewPreviewer(torrentProvider)
-	torrentImporter, err = torrentscanner.NewImporter(ctx, cfg.TorrentDir, torrentProvider, previewer, scanManager, catalog)
+	torrentImporter, err = torrentscanner.NewImporter(ctx, cfg.TorrentDir, torrentProvider, previewer, scanManager, catalog, credentialCodec)
 	if err != nil {
 		return fail(fmt.Errorf("initialize torrent imports: %w", err))
 	}

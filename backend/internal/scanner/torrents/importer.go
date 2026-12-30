@@ -116,7 +116,7 @@ func fileRecord(data []byte, kind domain.ContentKind) (importRecord, error) {
 	}
 	now := time.Now().UTC()
 	return importRecord{
-		Import: domain.SourceImport{ID: metadata.InfoHash, SourceID: metadata.InfoHash, Name: metadata.Name,
+		Import: domain.SourceImport{ID: metadata.InfoHash, SourceID: metadata.InfoHash, Name: importName(metadata.Name),
 			Provider: torrentprovider.Name, Tracks: len(metadata.Tracks), State: domain.SourceImportStateScanning,
 			CreatedAt: now, UpdatedAt: now},
 		File: &ports.SourceReview{ContentKind: kind, Digest: sha256.Sum256(data)},

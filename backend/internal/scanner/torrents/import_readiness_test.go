@@ -180,7 +180,7 @@ func (unavailableRegistry) HasSourceKeys(context.Context, string, []string) (boo
 
 func TestMagnetFailsWhenCatalogCannotBeVerified(t *testing.T) {
 	data, uri := magnetFixture(t)
-	m, err := NewImporter(t.Context(), t.TempDir(), &magnetFetcherStub{contents: data}, nil, &scanControllerStub{}, unavailableRegistry{})
+	m, err := newTestImporter(t, t.Context(), t.TempDir(), &magnetFetcherStub{contents: data}, nil, &scanControllerStub{}, unavailableRegistry{})
 	if err != nil {
 		t.Fatal(err)
 	}

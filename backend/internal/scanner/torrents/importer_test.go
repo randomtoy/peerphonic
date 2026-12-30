@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/randomtoy/peerphonic/backend/internal/adapters/auth"
 	torrentprovider "github.com/randomtoy/peerphonic/backend/internal/adapters/providers/torrent"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/storage/sqlite"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
@@ -30,6 +31,15 @@ func (registeredSources) HasSourceKeys(context.Context, string, []string) (bool,
 	return true, nil
 }
 
+func newTestImporter(t *testing.T, ctx context.Context, root string, fetcher, reviewed magnetMetadataFetcher, scans scanController, catalog ports.SourceRegistry) (*Importer, error) {
+	t.Helper()
+	codec, err := auth.NewCredentialCodec(filepath.Join(root, ".test-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewImporter(ctx, root, fetcher, reviewed, scans, catalog, codec)
+}
+
 func testImporter(t *testing.T, root string, scans scanController) *Importer {
 	t.Helper()
 	return testImporterWithCatalog(t, root, scans, registeredSources{})
@@ -37,7 +47,7 @@ func testImporter(t *testing.T, root string, scans scanController) *Importer {
 
 func testImporterWithCatalog(t *testing.T, root string, scans scanController, catalog ports.SourceRegistry) *Importer {
 	t.Helper()
-	m, err := NewImporter(t.Context(), root, nil, nil, scans, catalog)
+	m, err := newTestImporter(t, t.Context(), root, nil, nil, scans, catalog)
 	if err != nil {
 		t.Fatal(err)
 	}

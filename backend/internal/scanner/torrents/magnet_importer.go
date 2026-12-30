@@ -27,11 +27,22 @@ type magnetMetadataFetcher interface {
 	FetchMagnetMetadata(ctx context.Context, uri string) ([]byte, error)
 }
 
+type importURICodec interface {
+	SealImportURI(id, uri string) ([]byte, error)
+	OpenImportURI(id string, encrypted []byte) (string, error)
+}
+
+type journalRecord struct {
+	importRecord
+	LegacyURI    string `json:"uri,omitempty"`
+	EncryptedURI []byte `json:"encryptedURI,omitempty"`
+}
+
 type importRecord struct {
 	// Derived from verified metainfo. Never copy file paths into the journal.
 	keys   []string
 	Import domain.SourceImport `json:"import"`
-	URI    string              `json:"uri,omitempty"`
+	URI    string              `json:"-"`
 	File   *ports.SourceReview `json:"file,omitempty"`
 	Review *ports.SourceReview `json:"review,omitempty"`
 }
@@ -46,6 +57,7 @@ type Importer struct {
 	reviewedFetcher magnetMetadataFetcher
 	scans           scanController
 	catalog         ports.SourceRegistry
+	codec           importURICodec
 
 	mu   sync.Mutex
 	jobs map[string]importRecord
@@ -56,15 +68,18 @@ func NewImporter(
 	ctx context.Context,
 	root string,
 	fetcher, reviewedFetcher magnetMetadataFetcher,
-	scans scanController, catalog ports.SourceRegistry,
+	scans scanController, catalog ports.SourceRegistry, codec importURICodec,
 ) (*Importer, error) {
+	if codec == nil {
+		return nil, errors.New("torrent imports require a credential codec")
+	}
 	if catalog == nil {
 		return nil, errors.New("torrent imports require a source registry")
 	}
 	workerContext, cancel := context.WithCancel(ctx)
 	manager := &Importer{
 		ctx: workerContext, cancel: cancel, root: root,
-		fetcher: fetcher, reviewedFetcher: reviewedFetcher, scans: scans, catalog: catalog,
+		fetcher: fetcher, reviewedFetcher: reviewedFetcher, scans: scans, catalog: catalog, codec: codec,
 		jobs: make(map[string]importRecord),
 	}
 	if err := manager.load(); err != nil {
@@ -142,7 +157,7 @@ func (m *Importer) ImportURI(ctx context.Context, uri string, review *ports.Sour
 	}
 	record := importRecord{
 		Import: domain.SourceImport{
-			ID: id, Provider: torrentprovider.Name, Name: strings.TrimSpace(magnet.DisplayName),
+			ID: id, Provider: torrentprovider.Name, Name: importName(magnet.DisplayName),
 			SourceID: id, State: domain.SourceImportStateFetching,
 			CreatedAt: createdAt, UpdatedAt: now,
 		},
@@ -305,6 +320,18 @@ func (m *Importer) fetchAndSave(record importRecord) (importRecord, error) {
 	return file, m.save(file, contents)
 }
 
+// A display name can itself be a signed URL supplied by an indexer or magnet.
+func importName(name string) string {
+	name = strings.TrimSpace(name)
+	lower := strings.ToLower(name)
+	for _, marker := range []string{"://", "magnet:", "apikey=", "api_key=", "passkey=", "password=", "token="} {
+		if strings.Contains(lower, marker) {
+			return ""
+		}
+	}
+	return name
+}
+
 // Do not expose scanner paths, tracker parameters or database errors.
 func importError(cause error) string {
 	switch {
@@ -360,12 +387,36 @@ func (m *Importer) load() error {
 		if err != nil {
 			return fmt.Errorf("read torrent import job %q: %w", entry.Name(), err)
 		}
-		var record importRecord
-		if err := json.Unmarshal(contents, &record); err != nil {
+		var stored journalRecord
+		if err := json.Unmarshal(contents, &stored); err != nil {
 			return fmt.Errorf("decode torrent import job %q: %w", entry.Name(), err)
 		}
+		record := stored.importRecord
 		id := record.Import.ID
-		if _, err := hex.DecodeString(id); err != nil || len(id) != 40 || entry.Name() != id+".json" || (record.URI == "" && record.File == nil) {
+		if _, err := hex.DecodeString(id); err != nil || len(id) != 40 || entry.Name() != id+".json" {
+			return fmt.Errorf("torrent import job %q is incomplete", entry.Name())
+		}
+		cleanName := importName(record.Import.Name)
+		rewrite := stored.LegacyURI != "" || record.Import.Name != cleanName
+		record.Import.Name = cleanName
+		switch {
+		case record.File != nil:
+			// A saved file is sufficient for all future scan attempts.
+			rewrite = rewrite || len(stored.EncryptedURI) != 0
+		case record.Review != nil:
+			record.URI = "magnet:?xt=urn:btih:" + id
+		case len(stored.EncryptedURI) != 0:
+			record.URI, err = m.codec.OpenImportURI(id, stored.EncryptedURI)
+			if err != nil {
+				// Leave the ciphertext intact so restoring the key can recover the job.
+				record.Import.State = domain.SourceImportStateFailed
+				record.Import.Error = "could not open import credentials"
+				m.jobs[id] = record
+				continue
+			}
+		case stored.LegacyURI != "":
+			record.URI = stored.LegacyURI
+		default:
 			return fmt.Errorf("torrent import job %q is incomplete", entry.Name())
 		}
 		if record.Import.State == domain.SourceImportStateScanning || record.Import.State == domain.SourceImportStateReady {
@@ -377,11 +428,13 @@ func (m *Importer) load() error {
 				record.Import.State = domain.SourceImportStateFailed
 				record.Import.Error = importError(err)
 				record.Import.UpdatedAt = time.Now().UTC()
+				rewrite = true
 			}
-			if legacy && record.File != nil || record.Import.State == domain.SourceImportStateFailed {
-				if err := m.persistLocked(record); err != nil {
-					return err
-				}
+			rewrite = rewrite || (legacy && record.File != nil)
+		}
+		if rewrite {
+			if err := m.persistLocked(record); err != nil {
+				return err
 			}
 		}
 		m.jobs[record.Import.ID] = record
@@ -433,6 +486,16 @@ func (m *Importer) reconcileSaved(record *importRecord) error {
 }
 
 func (m *Importer) persistLocked(record importRecord) error {
+	stored := journalRecord{importRecord: record}
+	// Reviewed magnets need only the job ID. Manual magnets may need
+	// private tracker parameters again after a restart.
+	if record.URI != "" && record.Review == nil && record.File == nil {
+		encrypted, err := m.codec.SealImportURI(record.Import.ID, record.URI)
+		if err != nil {
+			return errors.New("protect torrent import credentials")
+		}
+		stored.EncryptedURI = encrypted
+	}
 	root := filepath.Join(m.root, "imports")
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return fmt.Errorf("create torrent import job directory: %w", err)
@@ -447,7 +510,7 @@ func (m *Importer) persistLocked(record importRecord) error {
 		temporary.Close()
 		return fmt.Errorf("secure temporary torrent import job: %w", err)
 	}
-	if err := json.NewEncoder(temporary).Encode(record); err != nil {
+	if err := json.NewEncoder(temporary).Encode(stored); err != nil {
 		temporary.Close()
 		return fmt.Errorf("encode torrent import job: %w", err)
 	}

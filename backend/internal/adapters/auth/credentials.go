@@ -64,6 +64,16 @@ func apiKeyContext(connectionID, endpoint string) []byte {
 	return []byte("discovery-api-key\x00" + connectionID + "\x00" + endpoint)
 }
 
+// Import locators are scoped to one job and cannot be used as credentials.
+func (c *CredentialCodec) SealImportURI(id, uri string) ([]byte, error) {
+	return c.seal(uri, []byte("import-uri\x00"+id))
+}
+
+func (c *CredentialCodec) OpenImportURI(id string, encrypted []byte) (string, error) {
+	plaintext, err := c.open(encrypted, []byte("import-uri\x00"+id))
+	return string(plaintext), err
+}
+
 func (c *CredentialCodec) seal(secret string, context []byte) ([]byte, error) {
 	nonce := make([]byte, c.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
