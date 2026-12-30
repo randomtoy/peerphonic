@@ -26,7 +26,7 @@ func TestDiscoveryConnectionsFollowSavedSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewDiscoverySettingsService(db, codec, nil)
+	s := NewDiscoverySettingsService(db, codec, nil, nil)
 	actor := domain.User{Permissions: []domain.Permission{domain.PermissionSourcesManage}}
 	if _, _, err := s.ResolveConnection(ctx, actor, ManagedJackettID); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatal("managed Jackett should be disabled")
@@ -102,7 +102,7 @@ func TestManagedJackettSettingsStaySeparate(t *testing.T) {
 	defer db.Close()
 	actor := domain.User{Role: domain.UserRoleAdmin}
 	server := &ManagedJackett{URL: "http://internal:9117", TimeoutSeconds: 15, Key: func() (string, error) { return "managed-secret", nil }}
-	s := NewDiscoverySettingsService(db, nil, server)
+	s := NewDiscoverySettingsService(db, nil, server, nil)
 	input := DiscoverySettingsUpdate{Connections: []DiscoveryConnectionUpdate{}, JackettIndexers: []ports.IndexerSelection{{ID: "books", Priority: 1}}}
 	view, err := s.Update(ctx, actor, input)
 	if err != nil || !view.JackettEnabled {
@@ -129,7 +129,7 @@ func TestInvalidDiscoverySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	s := NewDiscoverySettingsService(db, nil, nil)
+	s := NewDiscoverySettingsService(db, nil, nil, nil)
 	actor := domain.User{Role: domain.UserRoleAdmin}
 	for _, raw := range []string{"http://user:secret@host", "http://host/?apikey=secret", "http://host/#secret", "file:///tmp", "http://:123", "http://host:99999"} {
 		if domain.ValidDiscoveryURL(raw) {

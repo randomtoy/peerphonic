@@ -22,10 +22,13 @@ type DiscoverySettingsService struct {
 	store   ports.DiscoverySettingsStore
 	codec   ports.DiscoveryKeyCodec
 	managed *ManagedJackett
+	checks  *DiscoveryChecks
 }
 
-func NewDiscoverySettingsService(store ports.DiscoverySettingsStore, codec ports.DiscoveryKeyCodec, managed *ManagedJackett) *DiscoverySettingsService {
-	return &DiscoverySettingsService{store: store, codec: codec, managed: managed}
+func NewDiscoverySettingsService(
+	store ports.DiscoverySettingsStore, codec ports.DiscoveryKeyCodec, managed *ManagedJackett, checks *DiscoveryChecks,
+) *DiscoverySettingsService {
+	return &DiscoverySettingsService{store: store, codec: codec, managed: managed, checks: checks}
 }
 
 // DiscoverySettings is safe to return to a source manager. Neither encrypted
@@ -123,10 +126,17 @@ func (s *DiscoverySettingsService) Update(ctx context.Context, actor domain.User
 		}
 		next.Connections = append(next.Connections, c)
 	}
+	if s.checks != nil {
+		s.checks.mu.Lock()
+		defer s.checks.mu.Unlock()
+	}
 	if err := s.store.SaveDiscoverySettings(ctx, next); err != nil {
 		return DiscoverySettings{}, err
 	}
 	next.Version++
+	if s.checks != nil {
+		s.refreshChanged(current, next)
+	}
 	return s.view(next), nil
 }
 
@@ -140,6 +150,10 @@ func (s *DiscoverySettingsService) ResolveConnection(ctx context.Context, actor 
 	if err != nil {
 		return ports.DiscoveryConnection{}, "", err
 	}
+	return s.resolve(record, id)
+}
+
+func (s *DiscoverySettingsService) resolve(record ports.DiscoverySettingsRecord, id string) (ports.DiscoveryConnection, string, error) {
 	if id == ManagedJackettID && s.managed != nil {
 		key, err := s.managed.Key()
 		if err != nil {

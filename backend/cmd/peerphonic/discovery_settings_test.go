@@ -63,12 +63,23 @@ func TestDiscoverySettingsAPI(t *testing.T) {
 	if got := read(); got.JackettEnabled || len(got.Connections) != 0 || got.Version != 0 {
 		t.Fatal("unexpected initial settings")
 	}
-	const update = `{"version":0,"connections":[
-		{"name":"External","provider":"jackett","url":"http://host:9117/api/v2.0/indexers/all/results/torznab","timeoutSeconds":15,
+	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2.0/indexers/rutracker/results/torznab":
+			_, _ = w.Write([]byte(`<caps><searching><search available="yes" supportedParams="q"/></searching></caps>`))
+		case "/2/api":
+			_, _ = w.Write([]byte(`<error code="100" description="sensitive-key"/>`))
+		default:
+			t.Error("unexpected indexer request")
+		}
+	}))
+	defer indexer.Close()
+	update := `{"version":0,"connections":[
+		{"name":"External","provider":"jackett","url":"` + indexer.URL + `/api/v2.0/indexers/all/results/torznab","timeoutSeconds":15,
 		 "apiKey":"sensitive-key","indexers":[{"id":"rutracker","priority":1,"categories":[3000]}]},
-		{"name":"Books","provider":"prowlarr","url":"https://host/2/api","timeoutSeconds":7,"apiKey":"sensitive-key-2"}
+		{"name":"Books","provider":"prowlarr","url":"` + indexer.URL + `/2/api","timeoutSeconds":7,"apiKey":"sensitive-key-2"}
 	],"filters":{"scope":"all","minSeeders":3}}`
-	request("PUT", endpoint, "admin", strings.Replace(update, "https://host/2/api", "https://host/2/api?apikey=sensitive-key", 1), 400)
+	request("PUT", endpoint, "admin", strings.Replace(update, `/2/api"`, `/2/api?apikey=sensitive-key"`, 1), 400)
 	request("PUT", endpoint, "admin", `{"connections":[],"rutrackerPassword":"sensitive-key"}`, 400)
 	request("PUT", endpoint, "admin", update, 200)
 	request("PUT", endpoint, "admin", update, 409)

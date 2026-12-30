@@ -11,6 +11,7 @@ import (
 
 	authadapter "github.com/randomtoy/peerphonic/backend/internal/adapters/auth"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/blob/filesystem"
+	"github.com/randomtoy/peerphonic/backend/internal/adapters/discovery/torznab"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/metadata"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/providers/local"
 	soulseekprovider "github.com/randomtoy/peerphonic/backend/internal/adapters/providers/soulseek"
@@ -29,6 +30,7 @@ import (
 )
 
 type application struct {
+	discoveryChecks  *services.DiscoveryChecks
 	handler          http.Handler
 	catalog          metadataCatalog
 	torrentProvider  *torrentprovider.Provider
@@ -264,7 +266,8 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 			URL: cfg.JackettURL, TimeoutSeconds: cfg.JackettTimeoutSeconds, Key: cfg.JackettKey,
 		}
 	}
-	discoverySettings := services.NewDiscoverySettingsService(catalog, credentialCodec, managedJackett)
+	discoveryChecks := services.NewDiscoveryChecks(ctx, torznab.New())
+	discoverySettings := services.NewDiscoverySettingsService(catalog, credentialCodec, managedJackett, discoveryChecks)
 	mux.Handle("/api/v1/settings/discovery", peerphonic.NewDiscoverySettingsHandler(discoverySettings, userService))
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))
 	mux.Handle("/rest/", opensubsonic.NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
@@ -281,13 +284,17 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		time.Duration(cfg.AuthBlockSeconds)*time.Second,
 	)
 	return &application{
-		handler: httpMetrics.Wrap(audit.Wrap(authLimiter.Wrap(mux))), catalog: catalog, torrentProvider: torrentProvider,
+		discoveryChecks: discoveryChecks,
+		handler:         httpMetrics.Wrap(audit.Wrap(authLimiter.Wrap(mux))), catalog: catalog, torrentProvider: torrentProvider,
 		soulseekProvider: soulseekClient, magnetImporter: magnetImporter,
 	}, nil
 }
 
 func (a *application) Close() error {
 	var closeErrors []error
+	if a.discoveryChecks != nil {
+		a.discoveryChecks.Close()
+	}
 	if a.magnetImporter != nil {
 		a.magnetImporter.Close()
 	}

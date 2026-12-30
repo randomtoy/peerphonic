@@ -22,6 +22,7 @@ type DiscoveryStatus struct {
 	ConnectionID  string          `json:"connectionId"`
 	Server        DiscoveryState  `json:"server"`
 	Authorization DiscoveryState  `json:"authorization"`
+	Checking      bool            `json:"checking"`
 	CheckedAt     *time.Time      `json:"checkedAt,omitempty"`
 	Indexers      []IndexerStatus `json:"indexers"`
 }
