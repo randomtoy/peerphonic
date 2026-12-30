@@ -133,6 +133,15 @@ spec:
             - name: torrent-udp
               containerPort: {{ .Values.peerphonic.torrent.port }}
               protocol: UDP
+          # The initial library scan completes before the HTTP server starts.
+          # Allow nine minutes within the 12-minute deployment timeout.
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 108
+            timeoutSeconds: 3
           readinessProbe:
             httpGet:
               path: /api/v1/ready

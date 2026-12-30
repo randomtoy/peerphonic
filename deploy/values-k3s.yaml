@@ -4,7 +4,8 @@ peerphonic:
   imagePullSecrets:
     - name: peerphonic-ghcr
   cacheSizeBytes: "10737418240"
-  scanOnStart: true
+  # Serve the PostgreSQL catalog immediately and refresh it on the periodic scan.
+  scanOnStart: false
   scanIntervalSeconds: 300
   torrent:
     seed: true
