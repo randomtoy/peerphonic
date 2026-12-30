@@ -32,6 +32,9 @@ jobs:
           - name: web
             image: peerphonic-web
             dockerfile: web/Dockerfile
+          - name: player
+            image: peerphonic-player
+            dockerfile: player/Dockerfile
     steps:
       - name: Check out repository
         uses: actions/checkout@v7.0.1
@@ -151,13 +154,14 @@ jobs:
             --values deploy/values-k3s.yaml \
             --set-string "peerphonic.image.tag=sha-${GITHUB_SHA}" \
             --set-string "web.image.tag=sha-${GITHUB_SHA}" \
+            --set-string "player.image.tag=sha-${GITHUB_SHA}" \
             --atomic --wait --timeout 12m
       - name: Verify PostgreSQL and Peerphonic
         shell: bash
         run: |
           kubectl rollout status statefulset/peerphonic-postgresql -n "$NAMESPACE" --timeout=5m
-          kubectl rollout status deployment/peerphonic -n "$NAMESPACE" --timeout=5m
-          kubectl rollout status deployment/peerphonic-web -n "$NAMESPACE" --timeout=5m
+          kubectl rollout status deployment -n "$NAMESPACE" \
+            -l "app.kubernetes.io/instance=$RELEASE_NAME" --timeout=5m
           kubectl exec -n "$NAMESPACE" statefulset/peerphonic-postgresql -- \
             pg_isready -U peerphonic -d peerphonic
           kubectl exec -n "$NAMESPACE" deployment/peerphonic -c peerphonic -- sh -ec \

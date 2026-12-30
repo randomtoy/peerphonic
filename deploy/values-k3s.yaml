@@ -37,6 +37,18 @@ web:
       cpu: 250m
       memory: 128Mi
 
+player:
+  # Inherit player.enabled from the chart unless explicitly overridden here.
+  imagePullSecrets:
+    - name: peerphonic-ghcr
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+
 database:
   driver: postgres
   existingSecret: peerphonic-auth

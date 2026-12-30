@@ -12,6 +12,7 @@ peerphonic/
 │   ├── migrations/
 │   └── postgresmigrations/
 ├── web/
+├── player/
 ├── deploy/
 │   └── helm/peerphonic/
 └── docs/
@@ -63,6 +64,7 @@ helm template peerphonic deploy/helm/peerphonic \
 ```bash
 docker build -f deploy/Dockerfile -t peerphonic:dev .
 docker build -f web/Dockerfile -t peerphonic-web:dev .
+docker build -f player/Dockerfile -t peerphonic-player:dev .
 ```
 
 ## Branches and commits
@@ -80,5 +82,5 @@ Keep commits small and logically complete. Do not combine unrelated changes or
 leave the repository knowingly broken between completed milestones.
 
 GitHub Actions run backend tests and vet, dashboard syntax checks, container
-builds, and Helm validation. Version tags publish multi-architecture backend and
-web images and the packaged Helm chart.
+builds, and Helm validation. Version tags publish the packaged Helm
+chart and multi-architecture backend, dashboard, and listener player images.
