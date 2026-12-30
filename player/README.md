@@ -21,6 +21,21 @@ The development and preview servers proxy player requests to
 server to use a different backend. Run `npm run build` for type checking and
 a production build, then `npm run preview` to inspect it.
 
+## Docker Compose
+
+Follow the [Docker setup](../docs/installation/docker.md) to set the music
+directory and password, then run from the repository root
+
+```sh
+docker compose -f deploy/compose.yaml --profile player up --build -d
+```
+
+Open [the player](http://localhost:8082) on the Docker host. Set
+`PEERPHONIC_PLAYER_PORT` to change the published port. For remote browsers,
+terminate HTTPS in front of the player and forward all requests to its Nginx
+service. Keep proxy buffering disabled for streaming. The default Compose
+profile still starts only the backend and the administration dashboard.
+
 ## Session and playback
 
 Use HTTPS for deployment. Local development relies on a browser that supports

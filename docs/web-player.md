@@ -141,10 +141,10 @@ Package the static build and an Nginx reverse proxy in a separate, optional
 `peerphonic-player` image. The player needs no database, persistent volume,
 or music directory mount.
 
-| Environment | Planned configuration |
+| Environment | Configuration |
 | --- | --- |
-| Docker Compose | Optional `player` service on host port 8082 by default. Keep backend port 8080 and dashboard port 8081. |
-| Kubernetes | Independent `player.enabled` Helm setting, Deployment with one initial replica, Service, proxy ConfigMap, and optional Ingress. |
+| Docker Compose | Enable the [optional service](../player/README.md#docker-compose) with `--profile player` on host port 8082 by default. Keep backend port 8080 and dashboard port 8081. |
+| Kubernetes (planned) | Independent `player.enabled` Helm setting, Deployment with one initial replica, Service, proxy ConfigMap, and optional Ingress. |
 
 Serve the player and its API calls from one origin, for example
 `music.example.com`. Proxy music and session routes to the backend. Forward

@@ -107,6 +107,8 @@ jobs:
             dockerfile: deploy/Dockerfile
           - name: web
             dockerfile: web/Dockerfile
+          - name: player
+            dockerfile: player/Dockerfile
     steps:
       - name: Check out repository
         uses: actions/checkout@v7.0.1
