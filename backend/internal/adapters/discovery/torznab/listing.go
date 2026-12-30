@@ -183,7 +183,9 @@ func classify(meta *domain.CollectionMetadata, categories []string) {
 		}
 	}
 	marker := musicMarker.FindStringSubmatch(meta.Title)
-	music := meta.Artist != "" || meta.Album != "" || len(marker) > 0
+	// A collection of narrated books may also be called a compilation.
+	compilation := len(marker) > 0 && (strings.EqualFold(marker[1], "сборник") || strings.EqualFold(marker[1], "compilation"))
+	music := meta.Artist != "" || meta.Album != "" || (len(marker) > 0 && !(book && compilation))
 	if audioCategory && !book && !music {
 		// Common tracker listings only provide "Artist - Album" and a
 		// category. Keep the display title intact until preview.
@@ -197,7 +199,9 @@ func classify(meta *domain.CollectionMetadata, categories []string) {
 		meta.ContentKind = domain.ContentAudiobook
 		if seriesMarker.MatchString(meta.Title) {
 			meta.CollectionKind = domain.CollectionBookSeries
-		} else if meta.Author != "" {
+		} else if compilation && meta.Author != "" {
+			meta.CollectionKind = domain.CollectionAuthorCollection
+		} else if !compilation && meta.Author != "" {
 			meta.CollectionKind = domain.CollectionBook
 		}
 		return

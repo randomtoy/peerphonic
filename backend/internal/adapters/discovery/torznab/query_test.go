@@ -15,7 +15,7 @@ func TestSearchParameters(t *testing.T) {
 		<search available="yes" supportedParams="q"/>
 		<music-search available="yes" supportedParams="q,artist,album"/>
 		<book-search available="yes" supportedParams="author,title,q"/>
-	</searching><categories><category id="3000"><subcat id="3030"/><subcat id="3040"/></category></categories></caps>`))
+	</searching><categories><category id="2000"/><category id="3000"><subcat id="3030"/><subcat id="3040"/></category></categories></caps>`))
 	for _, tc := range []struct {
 		name  string
 		query domain.CollectionSearchQuery
@@ -28,7 +28,7 @@ func TestSearchParameters(t *testing.T) {
 		{"audiobook", domain.CollectionSearchQuery{Scope: domain.SearchAudiobooks, Author: "Автор", BookTitle: "Книга", Series: "Цикл I"},
 			url.Values{"t": {"book"}, "author": {"Автор"}, "title": {"Книга"}, "q": {"Цикл I"}, "cat": {"3030"}}},
 		{"all", domain.CollectionSearchQuery{Scope: domain.SearchAllCollections, Text: "Зима"},
-			url.Values{"t": {"search"}, "q": {"Зима"}}},
+			url.Values{"t": {"search"}, "q": {"Зима"}, "cat": {"3000,3030,3040"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := searchParameters(tc.query, *caps, nil, "75", 200)

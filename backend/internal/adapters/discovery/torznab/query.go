@@ -106,9 +106,8 @@ func categoriesForScope(caps ports.IndexerCapabilities, selected []int, scope do
 		return nil, false
 	}
 	if len(cats) == 0 {
-		if scope == domain.SearchAllCollections {
-			return nil, true
-		}
+		// Even "all" is an audio search. Prefer the advertised audio
+		// categories over unrelated sections of a mixed indexer.
 		for _, id := range caps.Categories {
 			if id >= audio && id < 4000 {
 				cats = append(cats, id)

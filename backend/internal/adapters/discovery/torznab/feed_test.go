@@ -118,3 +118,17 @@ func TestEmptyOrInvalidFeed(t *testing.T) {
 		t.Fatal("ignored cancellation")
 	}
 }
+
+func TestAudiobookCollectionsDoNotBecomeMusicCompilations(t *testing.T) {
+	for title, want := range map[string]domain.CollectionKind{
+		"Сборник аудиокниг": domain.CollectionAuthorCollection,
+		"Цикл историй":      domain.CollectionBookSeries,
+		"Роман":             domain.CollectionBook,
+	} {
+		meta := domain.CollectionMetadata{Title: title, Author: "Автор"}
+		classify(&meta, []string{"3000", "3030"})
+		if meta.ContentKind != domain.ContentAudiobook || meta.CollectionKind != want {
+			t.Errorf("%s: got %+v", title, meta)
+		}
+	}
+}
