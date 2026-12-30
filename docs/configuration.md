@@ -174,6 +174,34 @@ user who started them and expire after 30 minutes or on restart. Requests
 for another user's session or an expired ID return HTTP 404. When running
 multiple replicas, route each session's requests to the same instance.
 
+#### Filtering and sorting results
+
+Use query parameters on the polling URL. The server filters the current batch,
+sorts it, then applies `offset` and `limit`. The response's `total` counts
+matching collections. Source counts still describe the original batch.
+
+| Parameter | Meaning |
+| --- | --- |
+| `contentKind` | `music`, `audiobook` or `unknown` within the search scope |
+| `collectionKind` | `album`, `single`, `compilation`, `discography`, `book`, `book_series`, `author_collection` or `unknown` |
+| `author`, `series` | Case-insensitive substring of the corresponding metadata field |
+| `connectionId`, `indexerId` | Supply both IDs from a source in the response |
+| `format` | Repeat for alternatives, e.g. `format=flac&format=mp3` |
+| `minSizeBytes`, `maxSizeBytes`, `fromYear`, `toYear`, `minSeeders` | Inclusive bounds. Zero disables a bound |
+| `freeleechOnly` | Set to `true` to require confirmed freeleech |
+| `sort` | `relevance` (default), `title`, `size`, `seeders`, `publishedAt` or `year` |
+| `order` | `asc` or `desc`. Title defaults to ascending, other sorts to descending |
+
+Each session captures the saved filter `defaults` at startup. The submitted
+scope determines what the indexers search. Supplying any result filter
+replaces the saved result filters for that GET only. Use `defaults=false`
+to clear them all. Send the same parameters on subsequent polls and pages.
+
+Every returned offer must satisfy all active offer filters. Unknown values
+fail a corresponding filter and sort last in either direction. Relevance
+prioritizes exact matches, then phrases, then individual words. More seeders
+break relevance ties. Equal keys retain the original result order.
+
 ## Soulseek and slskd
 
 | JSON field | Environment | CLI | Default |

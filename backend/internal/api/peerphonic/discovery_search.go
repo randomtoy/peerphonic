@@ -3,7 +3,9 @@ package peerphonic
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
@@ -32,21 +34,16 @@ func RegisterDiscoverySearches(mux *http.ServeMux, searches *services.SearchSess
 		case http.MethodDelete:
 			snapshot, err = searches.Cancel(actor, id)
 		default:
-			params := r.URL.Query()
-			offset, limit := 0, 50
-			if params.Has("offset") {
-				offset, err = strconv.Atoi(params.Get("offset"))
-			}
-			if err == nil && params.Has("limit") {
-				limit, err = strconv.Atoi(params.Get("limit"))
-			}
-			if err != nil || offset < 0 || limit < 1 || limit > 50 {
-				http.Error(w, "offset must be nonnegative and limit between 1 and 50", http.StatusBadRequest)
+			options, parseErr := parseSearchOptions(r.URL.RawQuery)
+			if parseErr != nil {
+				http.Error(w, "invalid search parameters", http.StatusBadRequest)
 				return
 			}
-			snapshot, err = searches.Poll(actor, id, services.SearchOptions{Offset: offset, Limit: limit})
+			snapshot, err = searches.Poll(actor, id, options)
 		}
 		switch {
+		case errors.Is(err, services.ErrInvalidSearchOptions):
+			http.Error(w, "invalid search parameters", http.StatusBadRequest)
 		case errors.Is(err, domain.ErrInvalidCollectionQuery):
 			http.Error(w, "invalid collection search query", http.StatusBadRequest)
 		case errors.Is(err, ports.ErrNotFound):
@@ -77,7 +74,76 @@ func RegisterDiscoverySearches(mux *http.ServeMux, searches *services.SearchSess
 	mux.Handle(endpoint+"/", routes)
 }
 
+func parseSearchOptions(raw string) (services.SearchOptions, error) {
+	o := services.SearchOptions{Limit: 50}
+	params, err := url.ParseQuery(raw)
+	if err != nil {
+		return o, services.ErrInvalidSearchOptions
+	}
+	var f services.SearchFilters
+	for key, values := range params {
+		if key != "format" && len(values) != 1 {
+			return o, services.ErrInvalidSearchOptions
+		}
+		value := strings.TrimSpace(values[0])
+		if value == "" {
+			return o, services.ErrInvalidSearchOptions
+		}
+		switch key {
+		case "limit":
+			o.Limit, err = strconv.Atoi(value)
+		case "offset":
+			o.Offset, err = strconv.Atoi(value)
+		case "sort":
+			o.Sort = value
+		case "order":
+			o.Order = value
+		default:
+			o.Filters = &f
+			switch key {
+			case "defaults":
+				if value != "false" {
+					return o, services.ErrInvalidSearchOptions
+				}
+			case "contentKind":
+				f.ContentKind = domain.ContentKind(value)
+			case "collectionKind":
+				f.CollectionKind = domain.CollectionKind(value)
+			case "connectionId":
+				f.ConnectionID = value
+			case "indexerId":
+				f.IndexerID = value
+			case "format":
+				f.Formats = values
+			case "author":
+				f.Author = value
+			case "series":
+				f.Series = value
+			case "minSizeBytes":
+				f.MinSizeBytes, err = strconv.ParseInt(value, 10, 64)
+			case "maxSizeBytes":
+				f.MaxSizeBytes, err = strconv.ParseInt(value, 10, 64)
+			case "fromYear":
+				f.FromYear, err = strconv.Atoi(value)
+			case "toYear":
+				f.ToYear, err = strconv.Atoi(value)
+			case "minSeeders":
+				f.MinSeeders, err = strconv.Atoi(value)
+			case "freeleechOnly":
+				f.FreeleechOnly, err = strconv.ParseBool(value)
+			default:
+				return o, services.ErrInvalidSearchOptions
+			}
+		}
+		if err != nil {
+			return o, services.ErrInvalidSearchOptions
+		}
+	}
+	return o, nil
+}
+
 type discoverySearchResponse struct {
+	Defaults  ports.DiscoveryFilters       `json:"defaults"`
 	SearchID  string                       `json:"searchId"`
 	Scope     domain.CollectionSearchScope `json:"scope"`
 	State     services.SearchState         `json:"state"`
@@ -103,6 +169,9 @@ type collectionResponse struct {
 // Only public display fields cross the API boundary. Retrieval handles and
 // indexer cursors stay in the session.
 type offerResponse struct {
+	Format       string     `json:"format,omitempty"`
+	Seeders      *int64     `json:"seeders,omitempty"`
+	Freeleech    *bool      `json:"freeleech,omitempty"`
 	ConnectionID string     `json:"connectionId"`
 	IndexerID    string     `json:"indexerId"`
 	IndexerName  string     `json:"indexerName,omitempty"`
@@ -113,7 +182,7 @@ type offerResponse struct {
 
 func searchResponse(s services.SearchSnapshot) discoverySearchResponse {
 	view := discoverySearchResponse{
-		SearchID: s.ID, Scope: s.Scope, State: s.State, ExpiresAt: s.ExpiresAt,
+		Defaults: s.Defaults, SearchID: s.ID, Scope: s.Scope, State: s.State, ExpiresAt: s.ExpiresAt,
 		Sources: s.Sources, Total: s.Total, Results: make([]collectionResponse, len(s.Results)),
 	}
 	for i, item := range s.Results {
@@ -123,7 +192,9 @@ func searchResponse(s services.SearchSnapshot) discoverySearchResponse {
 			Offers: make([]offerResponse, len(item.Offers)),
 		}
 		for j, offer := range item.Offers {
+			stats := s.Stats[offer.Ref]
 			row.Offers[j] = offerResponse{
+				Format: stats.Format, Seeders: stats.Seeders, Freeleech: stats.Freeleech,
 				ConnectionID: offer.Ref.ConnectionID, IndexerID: offer.Ref.IndexerID, IndexerName: offer.IndexerName,
 				Title: offer.Title, SizeBytes: offer.SizeBytes, PublishedAt: offer.PublishedAt,
 			}

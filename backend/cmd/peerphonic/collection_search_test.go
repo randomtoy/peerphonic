@@ -115,6 +115,7 @@ func TestSearchSavedIndexerWithoutImport(t *testing.T) {
 }
 
 func TestDiscoverySearchHTTP(t *testing.T) {
+	var calls atomic.Int32
 	started, stopped := make(chan struct{}), make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -123,6 +124,7 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 			io.WriteString(w, `<caps><searching><search available="yes" supportedParams="q"/></searching>
 				<categories><category id="3000"><subcat id="3030"/></category></categories></caps>`)
 		case "search":
+			calls.Add(1)
 			if q.Get("q") == "slow" {
 				close(started)
 				<-r.Context().Done()
@@ -131,7 +133,12 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 			}
 			io.WriteString(w, `<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
 				<item><title>Ветер</title><link>https://indexer.invalid/file?apikey=fixture-secret</link>
-				<torznab:attr name="category" value="3030"/></item></channel></rss>`)
+				<torznab:attr name="category" value="3030"/><torznab:attr name="seeders" value="5"/>
+				<torznab:attr name="author" value="Лев"/><torznab:attr name="format" value="FLAC"/>
+				<torznab:attr name="downloadvolumefactor" value="0"/></item>
+				<item><title>Апрель</title><link>https://indexer.invalid/2</link>
+				<torznab:attr name="category" value="3030"/><torznab:attr name="seeders" value="0"/>
+				<torznab:attr name="downloadvolumefactor" value="1"/></item></channel></rss>`)
 		default:
 			t.Error("unexpected request")
 		}
@@ -168,7 +175,7 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 	request("GET", endpoint+"/missing", "", 404)
 	request("GET", endpoint+"/missing?offset=-1", "", 400)
 	request("GET", endpoint+"/missing?limit=51", "", 400)
-	request("PUT", "/api/v1/settings/discovery", `{"version":0,"connections":[{"provider":"prowlarr","name":"Books","url":"`+upstream.URL+`/7/api","timeoutSeconds":30,"apiKey":"fixture-secret","indexers":[{"id":"7","categories":[3000]}]}]}`, 200)
+	request("PUT", "/api/v1/settings/discovery", `{"version":0,"filters":{"minSeeders":2},"connections":[{"provider":"prowlarr","name":"Books","url":"`+upstream.URL+`/7/api","timeoutSeconds":30,"apiKey":"fixture-secret","indexers":[{"id":"7","categories":[3000]}]}]}`, 200)
 	start := func(title string) string {
 		t.Helper()
 		rec := request("POST", endpoint, `{"scope":"audiobook","bookTitle":"`+title+`"}`, 202)
@@ -192,11 +199,12 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 		if rec.Header().Get("Retry-After") == "" {
 			var view struct {
 				State   string
+				Total   int
 				Sources []services.SearchSource
 				Results []struct{ ID, Title, ContentKind string }
 			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view.State != "completed" ||
-				len(view.Sources) != 1 || view.Sources[0].Count != 1 || view.Sources[0].IndexerID != "7" ||
+			if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view.State != "completed" || view.Total != 1 ||
+				len(view.Sources) != 1 || view.Sources[0].Count != 2 || view.Sources[0].IndexerID != "7" ||
 				len(view.Results) != 1 || view.Results[0].ID == "" || view.Results[0].Title != "Ветер" || view.Results[0].ContentKind != "audiobook" {
 				t.Fatalf("unexpected results: %+v", view)
 			}
@@ -206,6 +214,21 @@ func TestDiscoverySearchHTTP(t *testing.T) {
 			t.Fatal("independent search blocked")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	filtered := request("GET", path+"?contentKind=audiobook&collectionKind=book&author=ЛЕВ&format=ogg&format=flac&minSeeders=5&freeleechOnly=true", "", 200).Body.String()
+	for _, want := range []string{`"total":1`, `"format":"flac"`, `"seeders":5`, `"freeleech":true`} {
+		if !strings.Contains(filtered, want) {
+			t.Errorf("missing %s in %s", want, filtered)
+		}
+	}
+	first := request("GET", path+"?defaults=false&sort=title&order=asc&limit=1", "", 200).Body.String()
+	for _, want := range []string{`"total":2`, `"title":"Апрель"`, `"seeders":0`, `"freeleech":false`} {
+		if !strings.Contains(first, want) {
+			t.Errorf("missing %s in %s", want, first)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatal("changing filters triggered an indexer search")
 	}
 	request("DELETE", slow, "", 204)
 	select {
