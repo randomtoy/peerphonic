@@ -8,7 +8,7 @@ COPY player/public ./public
 RUN npm run build
 
 FROM nginx:1.29-alpine
-COPY player/nginx.conf /etc/nginx/conf.d/default.conf
+COPY deploy/helm/peerphonic/files/player.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 RUN sed -i 's/peerphonic:8080/127.0.0.1:8080/g' /etc/nginx/conf.d/default.conf && \
     nginx -t && \

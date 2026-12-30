@@ -3,7 +3,7 @@
 The Helm chart installs:
 
 - one Peerphonic backend pod;
-- the optional administration dashboard;
+- the optional administration dashboard and independent listener player;
 - a dedicated PostgreSQL StatefulSet and PVC by default;
 - an optional slskd sidecar sharing the Peerphonic data PVC;
 - Services for HTTP, BitTorrent TCP/UDP, and Soulseek TCP;
@@ -100,6 +100,64 @@ helm upgrade --install peerphonic \
   --create-namespace \
   --values peerphonic-values.yaml
 ```
+
+## Listener player
+
+The player is disabled by default. To run it as a separate Deployment,
+merge this block into the same `peerphonic-values.yaml` used for installation.
+
+```yaml
+player:
+  enabled: true
+```
+
+This creates one stateless Nginx replica, a ClusterIP Service on port 80,
+and a ConfigMap. Set `player.replicaCount` to scale the frontend. The player
+needs no music mount, volume claim, or database credentials. Its proxy uses
+the release's backend Service and forwards only the session and music routes
+used by the player. Keep `web.enabled` independent of this setting.
+
+For remote access, give the player a dedicated HTTPS host. The following
+example adds a listener Ingress while the top-level `ingress` settings
+continue to configure the dashboard. Use an existing TLS Secret or arrange
+certificate issuance with your ingress controller.
+
+```yaml
+player:
+  enabled: true
+  ingress:
+    enabled: true
+    className: nginx
+    hosts:
+      - host: listen.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: peerphonic-player-tls
+        hosts:
+          - listen.example.com
+```
+
+Apply changes with the same Helm upgrade command, namespace and values file
+as above. For the release named `peerphonic`, verify the player with
+
+```bash
+kubectl -n peerphonic rollout status deployment/peerphonic-player
+helm test peerphonic -n peerphonic
+kubectl -n peerphonic port-forward service/peerphonic-player 8082:80
+```
+
+Open `http://localhost:8082` for local checks in browsers that accept secure
+cookies on localhost. Use HTTPS if the browser rejects the session cookie.
+The player image defaults to `ghcr.io/randomtoy/peerphonic-player` with the
+chart app version. For development builds, set `player.image.repository` and
+`player.image.tag` to a reachable build matching the backend. The K3s workflow
+uses the same commit tag for all three images.
+
+To remove the player, set `player.enabled: false` and upgrade again. Helm
+removes its Deployment, Service, ConfigMap and Ingress. The backend keeps
+the catalog, playlists and saved playback queues.
 
 ## Enable bundled slskd
 

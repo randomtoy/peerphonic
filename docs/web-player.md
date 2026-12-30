@@ -150,7 +150,7 @@ or music directory mount.
 | Environment | Configuration |
 | --- | --- |
 | Docker Compose | Enable the [optional service](../player/README.md#docker-compose) with `--profile player` on host port 8082 by default. Keep backend port 8080 and dashboard port 8081. |
-| Kubernetes (planned) | Independent `player.enabled` Helm setting, Deployment with one initial replica, Service, proxy ConfigMap, and optional Ingress. |
+| Kubernetes | [Enable the listener player](installation/kubernetes.md#listener-player) with `player.enabled`. It has its own Deployment, Service, proxy ConfigMap, and optional Ingress. |
 
 Serve the player and its API calls from one origin, for example
 `music.example.com`. Proxy music and session routes to the backend. Forward

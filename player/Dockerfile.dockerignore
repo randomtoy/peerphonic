@@ -6,7 +6,7 @@ player/*
 !player/index.html
 !player/tsconfig.json
 !player/vite.config.js
-!player/nginx.conf
+!deploy/helm/peerphonic/files/player.conf
 !player/public/
 !player/public/**
 !player/src/

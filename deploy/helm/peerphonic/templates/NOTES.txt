@@ -6,6 +6,12 @@ Dashboard:
   open http://127.0.0.1:8081
 {{- end }}
 
+{{- if .Values.player.enabled }}
+Listener player:
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "peerphonic.playerName" . }} 8082:{{ .Values.player.service.port }}
+  open http://localhost:8082 (use HTTPS for remote access or browsers requiring secure cookies)
+{{- end }}
+
 OpenSubsonic API:
   kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "peerphonic.fullname" . }} 8080:{{ .Values.peerphonic.service.port }}
 

@@ -36,6 +36,12 @@ terminate HTTPS in front of the player and forward all requests to its Nginx
 service. Keep proxy buffering disabled for streaming. The default Compose
 profile still starts only the backend and the administration dashboard.
 
+## Kubernetes
+
+Set `player.enabled: true` in the [Helm values](../docs/installation/kubernetes.md#listener-player)
+to deploy the listener frontend independently of the dashboard. Docker and
+Helm share the [Nginx configuration](../deploy/helm/peerphonic/files/player.conf).
+
 ## Session and playback
 
 Use HTTPS for deployment. Local development relies on a browser that supports

@@ -1,7 +1,19 @@
 # Peerphonic Helm chart
 
-The chart installs Peerphonic, its optional web dashboard, PostgreSQL, persistent
-storage, and an optional slskd sidecar.
+The chart installs Peerphonic, PostgreSQL, persistent storage, and optional
+frontends and slskd. The dashboard (`web.enabled`) and listener player
+(`player.enabled`) run in separate Deployments.
+
+Enable the [listener player](../../../docs/installation/kubernetes.md#listener-player)
+in your values file. It defaults to off.
+
+```yaml
+player:
+  enabled: true
+```
+
+Set `player.enabled` to `false` and upgrade the release to remove the player.
+The dashboard and backend keep their own Services.
 
 See the repository's [Kubernetes installation guide](../../../docs/installation/kubernetes.md)
 for a generic installation, storage choices, ingress, P2P networking, backups,
