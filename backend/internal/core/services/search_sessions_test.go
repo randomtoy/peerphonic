@@ -53,7 +53,7 @@ func sessionsWithProvider(t *testing.T, ids []string, provider ports.IndexerSear
 	settings := NewDiscoverySettingsService(sessionSettings{}, nil, &ManagedJackett{Key: func() (string, error) { return "key", nil }}, checks)
 	m := NewSearchSessions(t.Context(), func(actor domain.User, q domain.CollectionSearchQuery) (*CollectionSearch, error) {
 		return NewCollectionSearch(settings, provider, actor, q)
-	})
+	}, nil)
 	t.Cleanup(m.Close)
 	return m, domain.User{Username: "owner", Permissions: []domain.Permission{domain.PermissionSourcesManage}}
 }

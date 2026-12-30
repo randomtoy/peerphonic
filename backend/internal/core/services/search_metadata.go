@@ -2,9 +2,23 @@ package services
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
+)
+
+const peerMetadataTimeout = 45 * time.Second
+
+var ErrPreviewSelection = errors.New("preview this magnet before contacting peers")
+
+type metadataAction int
+
+const (
+	prepareOnly metadataAction = iota
+	previewOffer
+	previewWithPeers
 )
 
 // Keep at most one selected payload per session. Raw bytes and magnet
@@ -15,15 +29,29 @@ type preparedOffer struct {
 }
 
 type MetadataReceipt struct {
-	ResultID  string `json:"resultId"`
-	OfferID   string `json:"offerId"`
-	Kind      string `json:"kind"`
-	SizeBytes int    `json:"sizeBytes,omitempty"`
+	ResultID   string                `json:"resultId"`
+	OfferID    string                `json:"offerId"`
+	Kind       string                `json:"kind"`
+	SizeBytes  int                   `json:"sizeBytes,omitempty"`
+	NeedsPeers bool                  `json:"needsPeers,omitempty"`
+	Preview    *ports.TorrentPreview `json:"preview,omitempty"`
 }
 
 // PrepareMetadata selects by public IDs only. The caller cannot supply a
 // location, credentials, a provider handle or a position in a sorted page.
 func (m *SearchSessions) PrepareMetadata(ctx context.Context, actor domain.User, searchID, resultID, offerID string) (MetadataReceipt, error) {
+	return m.metadata(ctx, actor, searchID, resultID, offerID, prepareOnly)
+}
+
+func (m *SearchSessions) Preview(ctx context.Context, actor domain.User, searchID, resultID, offerID string, fetchPeers bool) (MetadataReceipt, error) {
+	action := previewOffer
+	if fetchPeers {
+		action = previewWithPeers
+	}
+	return m.metadata(ctx, actor, searchID, resultID, offerID, action)
+}
+
+func (m *SearchSessions) metadata(ctx context.Context, actor domain.User, searchID, resultID, offerID string, action metadataAction) (MetadataReceipt, error) {
 	m.mu.Lock()
 	s, err := m.owned(actor, searchID)
 	if err != nil {
@@ -63,7 +91,11 @@ func (m *SearchSessions) PrepareMetadata(ctx context.Context, actor domain.User,
 	if current.Version != s.settingsVersion {
 		return MetadataReceipt{}, ports.ErrDiscoverySettingsConflict
 	}
-	if s.prepared.id != offer.ID {
+	selected := s.prepared
+	if action == previewWithPeers && (selected.id != offer.ID || selected.data.MagnetURI == "") {
+		return MetadataReceipt{}, ErrPreviewSelection
+	}
+	if selected.id != offer.ID {
 		resolver, ok := s.search.provider.(ports.OfferMetadataResolver)
 		if !ok {
 			return MetadataReceipt{}, ports.ErrUnsupportedSearch
@@ -76,25 +108,75 @@ func (m *SearchSessions) PrepareMetadata(ctx context.Context, actor domain.User,
 		if err != nil {
 			return MetadataReceipt{}, err
 		}
-		// A settings change while the request was in flight invalidates the
-		// old download address, even if the connection ID was reused.
-		latest, err := settings.Settings(ctx, actor)
+		selected = preparedOffer{id: offer.ID, data: data}
+	}
+	receipt := MetadataReceipt{ResultID: resultID, OfferID: offer.ID, Kind: "torrent"}
+	if selected.data.MagnetURI != "" {
+		receipt.Kind = "magnet"
+	}
+	if action != prepareOnly {
+		receipt.Preview, err = m.preview(ctx, &selected.data, action == previewWithPeers)
 		if err != nil {
 			return MetadataReceipt{}, err
 		}
-		if latest.Version != s.settingsVersion {
-			return MetadataReceipt{}, ports.ErrDiscoverySettingsConflict
-		}
-		if err := ctx.Err(); err != nil {
-			return MetadataReceipt{}, err
-		}
-		s.prepared = preparedOffer{id: offer.ID, data: data}
+		receipt.NeedsPeers = receipt.Preview == nil
 	}
-	receipt := MetadataReceipt{ResultID: resultID, OfferID: offer.ID, Kind: "torrent", SizeBytes: len(s.prepared.data.Torrent)}
-	if s.prepared.data.MagnetURI != "" {
-		receipt.Kind = "magnet"
+	// Do not publish metadata if the request expired or the selected
+	// connection changed while waiting on the indexer or peers.
+	latest, err := settings.Settings(ctx, actor)
+	if err != nil {
+		return MetadataReceipt{}, err
 	}
+	if latest.Version != s.settingsVersion {
+		return MetadataReceipt{}, ports.ErrDiscoverySettingsConflict
+	}
+	if err := ctx.Err(); err != nil {
+		return MetadataReceipt{}, err
+	}
+	s.prepared = selected
+	receipt.SizeBytes = len(selected.data.Torrent)
 	return receipt, nil
+}
+
+// A nil summary without error is a magnet awaiting explicit consent.
+func (m *SearchSessions) preview(ctx context.Context, data *ports.OfferMetadata, fetchPeers bool) (*ports.TorrentPreview, error) {
+	if m.previewer == nil {
+		return nil, ports.ErrUnsupportedSearch
+	}
+	if data.MagnetURI != "" && len(data.Torrent) == 0 {
+		if !fetchPeers {
+			return nil, nil
+		}
+		payload, err := m.peerMetadata(ctx, data.MagnetURI)
+		if err != nil {
+			return nil, err
+		}
+		data.Torrent = payload
+	}
+	summary, err := m.previewer.PreviewTorrent(data.Torrent)
+	if err != nil {
+		return nil, err
+	}
+	return &summary, nil
+}
+
+func (m *SearchSessions) peerMetadata(ctx context.Context, uri string) ([]byte, error) {
+	wait, cancel := context.WithTimeout(ctx, peerMetadataTimeout)
+	defer cancel()
+	select {
+	case m.slots <- struct{}{}:
+		defer func() { <-m.slots }()
+	case <-wait.Done():
+		return nil, wait.Err()
+	}
+	data, err := m.previewer.FetchMagnetMetadata(wait, uri)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if wait.Err() == context.DeadlineExceeded || errors.Is(err, context.DeadlineExceeded) {
+		return nil, ports.ErrPeersUnavailable
+	}
+	return data, err
 }
 
 func (s *searchSession) findOffer(resultID, offerID string) (domain.SourceOffer, bool) {

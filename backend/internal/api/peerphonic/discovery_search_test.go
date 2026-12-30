@@ -10,7 +10,7 @@ import (
 )
 
 func TestDiscoverySearchRejectsInvalidOptions(t *testing.T) {
-	sessions := services.NewSearchSessions(t.Context(), nil)
+	sessions := services.NewSearchSessions(t.Context(), nil, nil)
 	t.Cleanup(sessions.Close)
 	mux := http.NewServeMux()
 	RegisterDiscoverySearches(mux, sessions, userAuthenticatorStub{user: domain.User{Username: "admin", Role: domain.UserRoleAdmin}})

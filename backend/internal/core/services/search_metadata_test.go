@@ -141,3 +141,72 @@ func TestMetadataSharesOnlySuccessfulFetches(t *testing.T) {
 		}
 	})
 }
+
+type previewFetcher func(context.Context, string) ([]byte, error)
+
+func (f previewFetcher) FetchMagnetMetadata(ctx context.Context, uri string) ([]byte, error) {
+	return f(ctx, uri)
+}
+
+func (previewFetcher) PreviewTorrent(data []byte) (ports.TorrentPreview, error) {
+	if string(data) != "valid" {
+		return ports.TorrentPreview{}, ports.ErrInvalidMetadata
+	}
+	return ports.TorrentPreview{Tracks: 2, Files: 3, TotalBytes: 42}, nil
+}
+
+func TestPreviewRequiresConsentAndCachesOnlyCompletedMetadata(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, owner, view := metadataSession(t, func(ctx context.Context, ref domain.OfferRef) (ports.OfferMetadata, error) {
+			return ports.OfferMetadata{MagnetURI: ref.Key}, nil
+		})
+		offers := view.Results[0].Offers
+		var calls atomic.Int32
+		m.previewer = previewFetcher(func(ctx context.Context, uri string) ([]byte, error) {
+			if uri != offers[0].Ref.Key {
+				t.Error("contacted peers for a different offer")
+			}
+			switch calls.Add(1) {
+			case 1, 2:
+				<-ctx.Done()
+				// A late response cannot be reused after cancellation.
+				return []byte("valid"), nil
+			case 3:
+				return []byte("invalid"), nil
+			default:
+				return []byte("valid"), nil
+			}
+		})
+		preview := func(ctx context.Context, peers bool) (MetadataReceipt, error) {
+			return m.Preview(ctx, owner, view.ID, "same", offers[0].ID, peers)
+		}
+		if _, err := preview(t.Context(), true); !errors.Is(err, ErrPreviewSelection) {
+			t.Fatalf("missing initial selection: %v", err)
+		}
+		if got, err := preview(t.Context(), false); err != nil || !got.NeedsPeers || got.Preview != nil {
+			t.Fatalf("initial preview: %+v %v", got, err)
+		}
+		if _, err := m.Preview(t.Context(), owner, view.ID, "same", offers[1].ID, true); !errors.Is(err, ErrPreviewSelection) || calls.Load() != 0 {
+			t.Fatalf("confirmation for a different offer: %v", err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { _, err := preview(ctx, true); done <- err }()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancel: %v", err)
+		}
+		for _, want := range []error{ports.ErrPeersUnavailable, ports.ErrInvalidMetadata} {
+			if _, err := preview(t.Context(), true); !errors.Is(err, want) {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+		}
+		for _, peers := range []bool{true, false, true} {
+			got, err := preview(t.Context(), peers)
+			if err != nil || got.NeedsPeers || got.Preview == nil || got.Preview.Tracks != 2 || got.SizeBytes != 5 || calls.Load() != 4 {
+				t.Fatalf("preview: %+v %v, %d fetches", got, err, calls.Load())
+			}
+		}
+	})
+}

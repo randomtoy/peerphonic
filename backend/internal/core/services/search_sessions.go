@@ -81,18 +81,19 @@ type searchSession struct {
 // SearchSessions owns the provider data and all background work. The original
 // HTTP request may finish as soon as the session has been registered.
 type SearchSessions struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	create   func(domain.User, domain.CollectionSearchQuery) (*CollectionSearch, error)
-	slots    chan struct{}
-	mu       sync.Mutex
-	sessions map[string]*searchSession
-	wg       sync.WaitGroup
+	ctx       context.Context
+	cancel    context.CancelFunc
+	create    func(domain.User, domain.CollectionSearchQuery) (*CollectionSearch, error)
+	previewer ports.TorrentPreviewer
+	slots     chan struct{}
+	mu        sync.Mutex
+	sessions  map[string]*searchSession
+	wg        sync.WaitGroup
 }
 
-func NewSearchSessions(parent context.Context, create func(domain.User, domain.CollectionSearchQuery) (*CollectionSearch, error)) *SearchSessions {
+func NewSearchSessions(parent context.Context, create func(domain.User, domain.CollectionSearchQuery) (*CollectionSearch, error), previewer ports.TorrentPreviewer) *SearchSessions {
 	ctx, cancel := context.WithCancel(parent)
-	return &SearchSessions{ctx: ctx, cancel: cancel, create: create, slots: make(chan struct{}, searchParallelism), sessions: make(map[string]*searchSession)}
+	return &SearchSessions{ctx: ctx, cancel: cancel, create: create, previewer: previewer, slots: make(chan struct{}, searchParallelism), sessions: make(map[string]*searchSession)}
 }
 
 func (m *SearchSessions) Close() {

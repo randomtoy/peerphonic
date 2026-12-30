@@ -252,6 +252,24 @@ expiry or restart. The response omits credentials, addresses and raw metadata.
 - HTTP 429, 502 and 504 indicate rate limiting, an upstream failure and a
   timeout respectively.
 
+#### Preview an offer
+
+Send the same two IDs to `POST /api/v1/discovery/searches/{searchId}/preview`.
+For a torrent file, the response includes `preview.tracks`, `preview.files`
+and `preview.totalBytes`. The file count and size include non-audio files.
+
+A magnet initially returns `needsPeers: true`. After explicit consent, repeat
+the request with the same IDs and `"fetchPeers": true`. Selecting a different
+offer invalidates that confirmation (HTTP 409). Cancel the HTTP request to
+stop waiting. A peer timeout after 45 seconds returns HTTP 504. Unsafe file
+paths and torrents without supported audio return distinct HTTP 422 messages.
+
+Peerphonic first checks for saved metadata with the same info hash. Otherwise
+it uses an isolated DHT client on an ephemeral port. It ignores trackers,
+explicit peers, web seeds and metadata URLs from the magnet. Tracker-only
+releases need a torrent file. Preview does not request audio, write media,
+start an import or interrupt existing playback.
+
 ## Soulseek and slskd
 
 | JSON field | Environment | CLI | Default |

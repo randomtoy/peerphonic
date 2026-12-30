@@ -110,6 +110,7 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		}
 		return fmt.Sprintf(`{"resultId":%q,"offerId":%q}`, view.Results[item].ID, result.Offers[0].OfferID)
 	}
+	preview := path + "/preview"
 	path += "/metadata"
 	request("POST", path, `{"resultId":"a","offerId":"b","url":"http://elsewhere.invalid/"}`, 400)
 	request("POST", path+"?url=other", payload(0, 0), 400)
@@ -123,10 +124,25 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		t.Fatal("wrong torrent receipt")
 	}
 	request("POST", path, payload(0, 0), 200)
+	request("POST", preview, payload(0, 1), 404)
+	request("POST", preview, `{"resultId":"a","offerId":"b","magnet":"untrusted"}`, 400)
+	if err := json.Unmarshal([]byte(request("POST", preview, payload(0, 0), 200)), &receipt); err != nil ||
+		receipt.Preview == nil || receipt.Preview.Tracks != 1 || receipt.Preview.Files != 1 || receipt.Preview.TotalBytes != 1 || receipt.NeedsPeers {
+		t.Fatalf("incorrect preview: %+v, %v", receipt, err)
+	}
+	consent := strings.TrimSuffix(payload(1, 1), "}") + `,"fetchPeers":true}`
+	request("POST", path, consent, 400)
+	request("POST", preview, consent, 409)
+	receipt = services.MetadataReceipt{}
+	if err := json.Unmarshal([]byte(request("POST", preview, payload(1, 1), 200)), &receipt); err != nil ||
+		receipt.Kind != "magnet" || !receipt.NeedsPeers || receipt.Preview != nil {
+		t.Fatalf("missing peer confirmation: %+v, %v", receipt, err)
+	}
 	if !strings.Contains(request("POST", path, payload(1, 1), 200), `"kind":"magnet"`) {
 		t.Fatal("missing magnet indication")
 	}
 	request("PUT", settings, `{"version":1,"connections":[]}`, 200)
+	request("POST", preview, consent, 409)
 	request("POST", path, payload(1, 1), 409)
 	request("POST", path, payload(0, 0), 409)
 	if downloads.Load() != 1 {
