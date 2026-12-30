@@ -53,6 +53,15 @@ func TestDiscoverySettingsAPI(t *testing.T) {
 	request("POST", "/api/v1/users", "admin", `{"username":"listener","password":"listener","role":"user"}`, 201)
 	request("GET", endpoint, "listener", "", 403)
 	request("PUT", endpoint, "listener", `{}`, 403)
+	request("GET", endpoint+"/check", "admin", "", 405)
+	request("POST", endpoint, "admin", "", 405)
+	request("GET", endpoint+"/status", "listener", "", 403)
+	request("POST", endpoint+"/check", "listener", `{}`, 403)
+	request("POST", endpoint+"/check", "admin", `{"url":"http://host","apiKey":"sensitive-key"}`, 400)
+	request("POST", endpoint+"/check", "admin", `{"connectionId":"missing"}`, 404)
+	if !strings.Contains(request("GET", endpoint+"/status", "admin", "", 200), `"server":"disabled"`) {
+		t.Fatal("disabled sidecar not reported")
+	}
 	read := func() services.DiscoverySettings {
 		var got services.DiscoverySettings
 		if err := json.Unmarshal([]byte(request("GET", endpoint, "admin", "", 200)), &got); err != nil {
@@ -88,6 +97,18 @@ func TestDiscoverySettingsAPI(t *testing.T) {
 		len(got.Connections[0].Indexers) != 1 {
 		t.Fatalf("unexpected settings after update: %+v", got)
 	}
+	check := func(id string) string {
+		return request("POST", endpoint+"/check", "admin", `{"connectionId":"`+id+`"}`, 200)
+	}
+	if status := check(got.Connections[0].ID); !strings.Contains(status, `"text":true`) || !strings.Contains(status, `"authorization":"unknown"`) {
+		t.Fatalf("unexpected caps result: %s", status)
+	}
+	if !strings.Contains(check(got.Connections[1].ID), `"authorization":"denied"`) {
+		t.Fatal("missing authorization error")
+	}
+	if status := request("GET", endpoint+"/status", "admin", "", 200); !strings.Contains(status, `"authorization":"denied"`) || !strings.Contains(status, `"text":true`) {
+		t.Fatal("missing cached results")
+	}
 	app.Close()
 	cfg.JackettEnabled, cfg.JackettURL = true, "http://internal-jackett:9117"
 	cfg.JackettAPIKeyFile = filepath.Join(t.TempDir(), "not-mounted")
@@ -96,6 +117,12 @@ func TestDiscoverySettingsAPI(t *testing.T) {
 	if !restored.JackettEnabled || restored.Version != got.Version || len(restored.Connections) != 2 ||
 		restored.Connections[0].ID != got.Connections[0].ID {
 		t.Fatal("external settings changed on restart")
+	}
+	if status := request("GET", endpoint+"/status", "admin", "", 200); strings.Contains(status, "checkedAt") {
+		t.Fatal("persisted status or checked at startup")
+	}
+	if !strings.Contains(check(services.ManagedJackettID), `"authorization":"unavailable"`) {
+		t.Fatal("missing key not reported")
 	}
 	request("GET", "/api/v1/ready", "", "", 200)
 	request("PUT", endpoint, "admin", `{"version":1,"connections":[]}`, 200)

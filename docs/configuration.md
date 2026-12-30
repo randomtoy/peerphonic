@@ -117,7 +117,34 @@ A first configuration with one external connection can look like this.
   `jackettIndexers` for the managed instance. An empty list selects the defaults.
 - Filter settings support `scope` (`music`, `audiobook`, `all`), `collectionKind`,
   `formats`, `minSizeBytes`, `maxSizeBytes`, `fromYear`, `toYear`, `minSeeders`
-  and `freeleechOnly`. Saving validates settings locally without contacting trackers.
+  and `freeleechOnly`.
+
+### Connection checks
+
+Saving settings starts a background check of new and changed connections.
+A failed check leaves the settings saved and does not affect server readiness.
+No probes run on startup or on a schedule. Both endpoints below require
+`sources.manage`.
+
+- `GET /api/v1/settings/discovery/status` reads the in-memory status list without
+  contacting providers. It includes `managed-jackett` even when disabled.
+- `POST /api/v1/settings/discovery/check` accepts `{"connectionId":"managed-jackett"}`
+  or a saved external connection ID. It refreshes that connection and returns
+  its status. Overlapping checks share one request. Unknown or disabled IDs
+  return 404. A concurrent edit can invalidate a pending check and return 409.
+
+The response separates `server` reachability from `authorization`. Each entry in
+`indexers` reports its own API `state`, upstream `tracker` state and advertised
+search fields and category IDs. A successful capabilities request alone leaves
+authorization and tracker reachability `unknown`. Managed Jackett can also
+test its trackers. This can contact the tracker even before a search. Peerphonic
+does not call administrative endpoints on external servers.
+
+Check for `checking: true` while a probe is pending. Completed results include
+`checkedAt` and expire after six hours or on restart. Possible states include
+`available`, `unavailable`, `unknown`, `disabled`, `denied`, `rate_limited`,
+`timeout` and `invalid_response`. A reachable server can still report a failed
+indexer. Use the final Torznab URL because probes do not follow redirects.
 
 ## Soulseek and slskd
 

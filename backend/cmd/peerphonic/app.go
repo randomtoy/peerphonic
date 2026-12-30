@@ -268,7 +268,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	}
 	discoveryChecks := services.NewDiscoveryChecks(ctx, torznab.New())
 	discoverySettings := services.NewDiscoverySettingsService(catalog, credentialCodec, managedJackett, discoveryChecks)
-	mux.Handle("/api/v1/settings/discovery", peerphonic.NewDiscoverySettingsHandler(discoverySettings, userService))
+	peerphonic.RegisterDiscoverySettings(mux, discoverySettings, userService)
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))
 	mux.Handle("/rest/", opensubsonic.NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
 		catalog, streaming, artwork, userService, soulseekDiscovery, transcoder, scanManager,
