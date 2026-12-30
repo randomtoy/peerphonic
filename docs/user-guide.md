@@ -87,8 +87,17 @@ matching offers determines its position when sorting by seeders. The open
 card stays selected as results arrive or the sort order changes, even if
 it moves to a different page.
 
-Select **Preview** on an offer to see its track count, file count and total
-size. For a magnet, select **Fetch metadata from peers** only if you are
+Select **Preview** on an offer to browse its albums, discs and tracks.
+Expand an album to see formats and file sizes. Album and disc totals count
+audio only. **Skipped files** lists artwork and unsupported files included
+in the overall size.
+
+Names and numbers come from file and folder names. **Possible match** means
+the inferred metadata matches a track in the library. It does not confirm
+that the recordings are identical. Each file stays separate, including
+different formats of the same track.
+
+For a magnet, select **Fetch metadata from peers** only if you are
 comfortable sharing your server's IP address with peers. **Cancel** or Esc
 ends the wait. If no peers respond within 45 seconds, retry or choose a
 torrent file. Preview leaves the library and media cache unchanged.

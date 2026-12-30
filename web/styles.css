@@ -202,11 +202,30 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .discovery-result strong { font-size: 13px; overflow-wrap: anywhere; }
 .discovery-result .source-meta { font-size: 11px; }
 #discovery-preview { width: min(460px, 92vw); padding: 24px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); overflow-wrap: anywhere; }
+#discovery-preview:has(#preview-contents:not([hidden])) { width: min(680px, 94vw); }
 #discovery-preview::backdrop { background: rgb(0 0 0 / 65%); }
 #preview-title { margin-bottom: 6px; font-size: 17px; }
 #preview-source { font-size: 12px; }
 #preview-status { margin: 20px 0; line-height: 1.6; font-size: 13px; }
 #preview-status.warning { color: var(--warning); }
+#preview-contents { max-height: 48dvh; overflow: auto; overscroll-behavior: contain; margin-bottom: 18px; border-block: 1px solid var(--line); font-size: 13px; }
+#preview-contents details + details { border-top: 1px solid var(--line); }
+#preview-contents summary { padding: 14px 10px; cursor: pointer; background: var(--surface-raised); line-height: 1.6; }
+#preview-contents details[open] summary .preview-match { display: none; }
+#preview-contents summary::marker { color: var(--muted); }
+#preview-contents h5 { display: flex; justify-content: space-between; gap: 8px; margin: 14px 10px 6px; font-size: 12px; }
+#preview-contents h5 span, .preview-number, .preview-size { color: var(--muted); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.preview-list { list-style: none; padding: 0 10px; margin: 0 0 12px; }
+.preview-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; padding: 9px 0; font-size: 12px; }
+ol.preview-list li { grid-template-columns: 2em minmax(0, 1fr) auto; }
+.preview-list li + li { border-top: 1px solid var(--line); }
+.preview-match { display: inline-block; margin-left: 4px; padding: 2px 6px; color: var(--accent); background: var(--accent-soft); border-radius: 6px; font-size: 11px; }
+@media (max-width: 520px) {
+  #discovery-preview { padding: 16px; }
+  .preview-list li { grid-template-columns: minmax(0, 1fr); }
+  ol.preview-list li { grid-template-columns: 2em minmax(0, 1fr); }
+  .preview-list .preview-size { grid-column: -2 / -1; }
+}
 .discovery-offers .button { margin-top: 10px; }
 .discovery-offers { margin: 14px 0 0; padding: 0; list-style: none; }
 .discovery-offers li { padding: 12px 0 0; margin-top: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: 12px; }

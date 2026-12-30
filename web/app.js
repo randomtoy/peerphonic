@@ -1143,6 +1143,7 @@ const preview = {
   title: document.querySelector("#preview-title"),
   source: document.querySelector("#preview-source"),
   status: document.querySelector("#preview-status"),
+  contents: document.querySelector("#preview-contents"),
   close: document.querySelector("#preview-close"),
   peers: document.querySelector("#preview-peers"),
 };
@@ -1152,6 +1153,56 @@ function closePreview() {
   previewSelection?.controller.abort();
   previewSelection = null;
   preview.dialog.close();
+  preview.contents.hidden = true;
+  preview.contents.replaceChildren();
+}
+
+function previewDisc(disc, showMatches) {
+  const name = disc.number ? `Disc ${disc.number}` : "Tracks without a disc number";
+  return `<h5>${escapeHTML(name)} <span>${formatBytes(disc.sizeBytes, true)}</span></h5>
+    <ol class="preview-list">${disc.tracks.map((track) => `<li>
+      <span class="preview-number">${escapeHTML(track.number || "–")}</span>
+      <span>${escapeHTML(track.title)}${showMatches && track.possibleMatch ? ' <small class="preview-match">Possible match</small>' : ""}</span>
+      <span class="preview-size">${escapeHTML(track.format.toUpperCase())} · ${formatBytes(track.sizeBytes, true)}</span>
+    </li>`).join("")}</ol>`;
+}
+
+// Build long track lists only when the corresponding album is opened.
+function previewGroup(label, contents, open = false) {
+  const group = document.createElement("details");
+  group.innerHTML = `<summary>${label}</summary>`;
+  if (open) {
+    group.open = true;
+    group.insertAdjacentHTML("beforeend", contents());
+  } else {
+    group.addEventListener("toggle", () => group.insertAdjacentHTML("beforeend", contents()), { once: true });
+  }
+  return group;
+}
+
+function renderPreviewContents(data) {
+  const { tracks, files, totalBytes, albums, skippedFiles = [], possibleMatches, matchesUnavailable } = data;
+  const matches = matchesUnavailable ? "Library comparison unavailable" :
+    `${possibleMatches} possible library match${possibleMatches === 1 ? "" : "es"}`;
+  preview.status.textContent = `${albums.length} album${albums.length === 1 ? "" : "s"} · ${tracks} audio track${tracks === 1 ? "" : "s"} · ${files} file${files === 1 ? "" : "s"} · ${formatBytes(totalBytes, true)} · ${matches}`;
+  const groups = albums.map((album, index) => {
+    const count = matchesUnavailable ? 0 : album.discs.reduce((sum, disc) =>
+      sum + disc.tracks.filter((track) => track.possibleMatch).length, 0);
+    const label = `<strong>${escapeHTML(album.title)}</strong> · ${escapeHTML(album.artist)}
+      <span class="preview-size">${formatBytes(album.sizeBytes, true)}</span>
+      ${count ? `<small class="preview-match">${count} possible match${count === 1 ? "" : "es"}</small>` : ""}`;
+    return previewGroup(label, () => album.discs.map((disc) => previewDisc(disc, !matchesUnavailable)).join(""), index === 0);
+  });
+  if (skippedFiles.length) {
+    groups.push(previewGroup(`Skipped files (${skippedFiles.length})`, () =>
+      `<ul class="preview-list">${skippedFiles.map((file) => `<li>
+        <span>${escapeHTML(file.path)}</span>
+        <span class="preview-size">${file.reason === "artwork" ? "Artwork" : "Unsupported"} · ${formatBytes(file.sizeBytes, true)}</span>
+      </li>`).join("")}</ul>`));
+  }
+  preview.contents.replaceChildren(...groups);
+  preview.contents.hidden = false;
+  preview.contents.scrollTop = 0;
 }
 
 async function requestPreview(selection, fetchPeers) {
@@ -1173,8 +1224,7 @@ async function requestPreview(selection, fetchPeers) {
       preview.status.textContent = "This magnet may require a peer connection. Peers can see your server’s IP address. Only metadata will be requested.";
       preview.peers.hidden = false;
     } else {
-      const { tracks, files, totalBytes } = receipt.preview;
-      preview.status.textContent = `${tracks} audio track${tracks === 1 ? "" : "s"} · ${files} file${files === 1 ? "" : "s"} · ${formatBytes(totalBytes, true)}`;
+      renderPreviewContents(receipt.preview);
     }
   } catch (error) {
     if (selection !== previewSelection) return;
