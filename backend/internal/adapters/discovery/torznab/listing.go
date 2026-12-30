@@ -19,10 +19,11 @@ import (
 // Retrieval addresses can contain credentials and never enter the catalog.
 type OfferDetails struct {
 	ports.TorrentOfferStats
-	Peers      *int64
-	infoHash   string
-	torrentURL string
-	magnet     string
+	Peers        *int64
+	infoHash     string
+	hashConflict bool
+	torrentURL   string
+	magnet       string
 }
 
 type feedItem struct {
@@ -134,6 +135,7 @@ func (item feedItem) collection(origin domain.OfferRef, key string) (domain.Disc
 		if _, err := hex.DecodeString(hash); err == nil {
 			if details.infoHash != "" && details.infoHash != hash {
 				// Conflicting identifiers cannot establish a safe match.
+				details.hashConflict = true
 				details.infoHash = ""
 			} else {
 				details.infoHash = hash

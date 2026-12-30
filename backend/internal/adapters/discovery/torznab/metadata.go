@@ -80,6 +80,9 @@ func (s *Search) ResolveMetadata(ctx context.Context, ref domain.OfferRef, conn 
 	if !ok || ref.ConnectionID != conn.ID || ref.Provider != "torznab" {
 		return empty, ports.ErrNotFound
 	}
+	if detail.hashConflict {
+		return empty, ports.ErrMetadataMismatch
+	}
 	if ref.Method == "magnet" {
 		return magnetMetadata(detail.magnet, detail.infoHash)
 	}

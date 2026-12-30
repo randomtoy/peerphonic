@@ -159,6 +159,10 @@ func TestSearchGroupsOnlyReliableIdentitiesAcrossIndexers(t *testing.T) {
 	if len(next) != 7 || next[0].ID != first.ID || next[0].Offers[0].Ref == first.Offers[0].Ref || first.ID == hash {
 		t.Fatal("same content did not retain its ID and separate offers")
 	}
+	conflicting := next[4].Offers[0].Ref
+	if _, err := search.ResolveMetadata(t.Context(), conflicting, ports.DiscoveryConnection{ID: "a"}, "private-key", false); !errors.Is(err, ports.ErrMetadataMismatch) {
+		t.Fatal("accepted contradictory info hash and magnet")
+	}
 	seen := map[string]bool{}
 	for _, item := range next {
 		if seen[item.ID] {
