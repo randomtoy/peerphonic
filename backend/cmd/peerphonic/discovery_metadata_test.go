@@ -66,7 +66,7 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer app.Close()
+	defer func() { app.Close() }()
 	request := func(method, path, body string, status int) string {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -272,4 +272,21 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 	request("POST", path, payload(1, 1), 409)
 	request("POST", path, payload(0, 0), 409)
 	request("POST", submit, body, 409)
+
+	// A manual re-import and a startup scan must retain the user's choice
+	// even when the listing had no usable type and the indexer is gone.
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Scan = true
+	reopened, err := buildApplication(t.Context(), cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app = reopened
+	request("POST", "/api/v1/torrents", string(stored), 201)
+	if sources, err := app.torrentProvider.ManagedSources(t.Context()); err != nil || len(sources) != 1 ||
+		sources[0].ID != imported.Import.SourceID || sources[0].ContentKind != domain.ContentAudiobook || sources[0].Attached {
+		t.Fatalf("audiobook lost after restart: %+v, %v", sources, err)
+	}
 }

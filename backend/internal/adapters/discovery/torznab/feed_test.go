@@ -132,3 +132,33 @@ func TestAudiobookCollectionsDoNotBecomeMusicCompilations(t *testing.T) {
 		}
 	}
 }
+
+func TestSameTitleAcrossAudioScopes(t *testing.T) {
+	const feed = `<rss xmlns:t="http://torznab.com/schemas/2015/feed"><channel>
+		<item><title>Ветер</title><link>https://host/album</link><t:attr name="album" value="Ветер"/></item>
+		<item><title>Ветер</title><link>https://host/book1</link><category>3030</category></item>
+		<item><title>Ветер</title><link>https://host/book2</link><category>3030</category></item>
+		<item><title>Ветер</title><link>https://host/unknown</link></item>
+	</channel></rss>`
+	for _, tc := range []struct {
+		scope domain.CollectionSearchScope
+		want  []string
+	}{
+		{domain.SearchMusic, []string{"album"}},
+		{domain.SearchAudiobooks, []string{"book1", "book2"}},
+		{domain.SearchAllCollections, []string{"album", "book1", "book2", "unknown"}},
+	} {
+		t.Run(string(tc.scope), func(t *testing.T) {
+			origin := domain.OfferRef{Provider: "torznab", ConnectionID: "home", IndexerID: "source"}
+			page, err := parseFeed(t.Context(), []byte(feed), origin, "private-key", tc.scope, 0, 100)
+			if err != nil || len(page.Collections) != len(tc.want) {
+				t.Fatalf("got %d collections, %v", len(page.Collections), err)
+			}
+			for i, item := range page.Collections {
+				if len(item.Offers) != 1 || page.details[item.Offers[0].Ref.Key].torrentURL != "https://host/"+tc.want[i] {
+					t.Fatalf("wrong offer at position %d", i)
+				}
+			}
+		})
+	}
+}
