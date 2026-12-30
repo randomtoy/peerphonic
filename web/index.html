@@ -386,6 +386,17 @@
                 </div>
               </form>
             </dialog>
+            <template id="rutracker-fields">
+              <p class="section-description">Managed Jackett tests the login and stores the tracker settings. Peerphonic does not save your RuTracker password.</p>
+              <div class="discovery-fields">
+                <label>RuTracker username<input name="username" required autocomplete="off" maxlength="512"></label>
+                <label>Password<input name="password" type="password" required autocomplete="new-password" maxlength="4096"></label>
+                <label class="wide" hidden>CAPTCHA
+                  <img alt="RuTracker CAPTCHA">
+                  <input name="captchaText" autocomplete="off" maxlength="256" disabled>
+                </label>
+              </div>
+            </template>
             <template id="connection-fields">
               <div class="discovery-fields">
                 <label>Name<input name="displayName" required placeholder="Home"></label>

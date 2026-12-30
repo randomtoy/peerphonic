@@ -1,6 +1,7 @@
 function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
   const endpoint = "/api/v1/settings/discovery";
   const managedID = "managed-jackett";
+  const trackerPath = "/managed-jackett/rutracker";
   const panel = document.querySelector("#indexer-settings");
   const list = panel.querySelector("#indexer-connections");
   const reload = panel.querySelector("#reload-indexers");
@@ -94,7 +95,13 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
       actions.append(check);
     }
     if (managed) {
-      if (!disabled) actions.append(action("Select indexers", () => editConnection(connection)));
+      if (!disabled) {
+        const excluded = page.configured && indexers?.length && !indexers.some(item => item.id === "rutracker");
+        const label = excluded ? "configured but excluded from search" : page.trackerStatus;
+        copy.append(element("p", "RuTracker · " + label, excluded ? "source-meta issue" : "source-meta"));
+        actions.append(action("Select indexers", () => editConnection(connection)),
+          action("Configure RuTracker", () => configureTracker(page)));
+      }
     } else {
       actions.append(action("Edit", () => editConnection(connection)),
         action(disabled ? "Enable" : "Disable", () => updateConnection({ ...connection, disabled: !disabled })),
@@ -146,6 +153,92 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
         render();
         statuses(current);
       }
+    }
+  }
+
+  async function trackerStatus(current) {
+    const request = ++current.trackerRequest;
+    try {
+      const result = await api(endpoint + trackerPath);
+      if (current !== page || request !== current.trackerRequest) return;
+      current.configured = result.configured;
+      current.trackerStatus = result.configured ? "configured" : "not configured";
+    } catch {
+      if (current !== page || request !== current.trackerRequest) return;
+      current.configured = false;
+      current.trackerStatus = "configuration unavailable";
+    }
+    render();
+  }
+
+  function configureTracker(current) {
+    const refresh = action("New login form", prepare, "ghost");
+    fields.append(template("rutracker-fields"), refresh);
+    const { username, password, captchaText } = form.elements;
+    const image = fields.querySelector("img");
+    let challenge;
+    openEditor("Configure RuTracker", "Test and save", connect);
+    prepare();
+
+    function resetChallenge() {
+      challenge = null;
+      submit.disabled = true;
+      password.value = captchaText.value = "";
+      image.removeAttribute("src");
+      captchaText.disabled = captchaText.closest("label").hidden = true;
+    }
+
+    async function prepare() {
+      resetChallenge();
+      fields.disabled = true;
+      message("Requesting a login form from Jackett…");
+      try {
+        const data = await write(trackerPath + "/setup", "POST", {});
+        if (!fields.contains(refresh)) return;
+        if (data.captchaImage) {
+          if (!/^data:image\/(png|jpeg|gif);base64,/i.test(data.captchaImage)) throw new Error("Unsupported CAPTCHA image.");
+          image.src = data.captchaImage;
+          captchaText.disabled = captchaText.closest("label").hidden = false;
+          captchaText.required = true;
+        }
+        challenge = data;
+        submit.disabled = fields.disabled = false;
+        message("Valid until " + new Date(data.expiresAt).toLocaleTimeString() + ".");
+        username.focus();
+      } catch (error) {
+        if (!fields.contains(refresh)) return;
+        fields.disabled = false;
+        message(error.message + ". Request a new login form to retry.", true);
+      }
+    }
+
+    async function connect() {
+      if (!challenge) return;
+      const body = { setupId: challenge.setupId, username: username.value.trim(), password: password.value };
+      if (challenge.captchaImage) body.captchaText = captchaText.value.trim();
+      password.value = captchaText.value = "";
+      busy(true);
+      message("Testing RuTracker credentials in Jackett…");
+      try {
+        await write(trackerPath, "PUT", body);
+      } catch (error) {
+        if (page !== current) return;
+        busy(false);
+        if (error.status !== 400) {
+          resetChallenge();
+          trackerStatus(current);
+          statuses(current);
+        }
+        const uncertain = !error.status || [500, 504].includes(error.status);
+        const retry = uncertain ? " Close this form and check the configuration before retrying." :
+          error.status === 400 ? "" : " Request a new login form to retry.";
+        message(error.message + "." + retry, true);
+        return;
+      }
+      if (page !== current) return;
+      // A successful login advances the settings version, including any
+      // external edits made while this form was open.
+      load(true);
     }
   }
 
@@ -272,9 +365,9 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
     });
   }
 
-  async function load() {
+  async function load(trackerSaved = false) {
     deactivate();
-    const current = { request: 0, checking: new Set(), statuses: new Map(), saving: false };
+    const current = { request: 0, trackerRequest: 0, trackerStatus: "reading configuration…", checking: new Set(), statuses: new Map(), saving: false };
     page = current;
     reload.disabled = true;
     message("Loading connections…");
@@ -283,12 +376,20 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
       if (current !== page) return;
       current.settings = settings;
       render();
-      message("");
+      if (settings.jackettEnabled) trackerStatus(current);
+      if (trackerSaved) {
+        onSaved(settings.filters);
+        message("RuTracker login tested and saved.");
+        if (settings.jackettEnabled) checkConnection(current, managedID);
+      } else {
+        message("");
+      }
       statuses(current);
     } catch (error) {
       if (current !== page) return;
       reload.disabled = false;
-      message(error.message, true);
+      if (trackerSaved) onSaved({});
+      message(trackerSaved ? "RuTracker was saved. Reload to see the updated settings." : error.message, true);
     }
   }
 
@@ -300,7 +401,7 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
     add.disabled = defaults.disabled = true;
   }
 
-  reload.onclick = load;
+  reload.onclick = () => load();
   add.onclick = () => editConnection();
   defaults.onclick = () => {
     const read = defaultsEditor(fields, page.settings.filters);
