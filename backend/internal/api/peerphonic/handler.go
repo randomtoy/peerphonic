@@ -737,6 +737,7 @@ func newHandlerWithCatalog(
 	}
 	if torrentImporter != nil {
 		mux.HandleFunc("POST /api/v1/torrents", func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Cache-Control", "no-store")
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
 				return
 			}
@@ -779,6 +780,7 @@ func newHandlerWithCatalog(
 	}
 	if uriImporter != nil {
 		mux.HandleFunc("POST /api/v1/torrents/magnet", func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Cache-Control", "no-store")
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
 				return
 			}
@@ -810,6 +812,7 @@ func newHandlerWithCatalog(
 			_ = json.NewEncoder(writer).Encode(newSourceImportResponse(item))
 		})
 		mux.HandleFunc("GET /api/v1/imports", func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Cache-Control", "no-store")
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
 				return
 			}
@@ -828,6 +831,7 @@ func newHandlerWithCatalog(
 	}
 	if sources != nil {
 		mux.HandleFunc("GET /api/v1/torrents", func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Cache-Control", "no-store")
 			if _, ok := requirePermission(writer, request, authenticator, domain.PermissionSourcesManage); !ok {
 				return
 			}

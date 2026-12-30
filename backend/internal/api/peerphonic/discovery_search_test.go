@@ -3,6 +3,7 @@ package peerphonic
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
@@ -32,12 +33,25 @@ func TestDiscoverySearchRejectsInvalidOptions(t *testing.T) {
 	}
 }
 
-func TestDiscoverySelectionRequiresSourceManagement(t *testing.T) {
+func TestDiscoveryRequiresSourceManagement(t *testing.T) {
+	auth := userAuthenticatorStub{user: domain.User{Username: "viewer", Permissions: []domain.Permission{domain.PermissionDashboardAccess}}}
 	mux := http.NewServeMux()
-	RegisterDiscoverySearches(mux, nil, userAuthenticatorStub{user: domain.User{Username: "viewer"}})
-	for _, action := range []string{"confirm", "import"} {
+	RegisterDiscoverySearches(mux, nil, auth)
+	RegisterDiscoverySettings(mux, nil, auth)
+	mux.Handle("/", NewHandlerWithAuthenticator(nil, &sourceImporterStub{}, &uriImporterStub{}, &sourceManagerStub{}, nil, nil, auth, nil, nil, nil, nil))
+	const settings = "/api/v1/settings/discovery"
+	const tracker = settings + "/managed-jackett/rutracker"
+	const searches = "/api/v1/discovery/searches"
+	const search = searches + "/unknown"
+	for _, route := range []struct{ method, path string }{
+		{"GET", settings}, {"PUT", settings}, {"GET", settings + "/status"}, {"POST", settings + "/check"},
+		{"GET", tracker}, {"POST", tracker + "/setup"}, {"PUT", tracker},
+		{"POST", searches}, {"GET", search}, {"DELETE", search}, {"POST", search + "/more"},
+		{"GET", "/api/v1/imports"}, {"GET", "/api/v1/torrents"}, {"POST", "/api/v1/torrents"}, {"POST", "/api/v1/torrents/magnet"},
+		{"POST", search + "/metadata"}, {"POST", search + "/preview"}, {"POST", search + "/confirm"}, {"POST", search + "/import"},
+	} {
 		for _, authenticated := range []bool{false, true} {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/discovery/searches/unknown/"+action, nil)
+			req := httptest.NewRequest(route.method, route.path, nil)
 			want := http.StatusUnauthorized
 			if authenticated {
 				req.SetBasicAuth("viewer", "password")
@@ -46,8 +60,36 @@ func TestDiscoverySelectionRequiresSourceManagement(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
 			if rec.Code != want || rec.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("got %d, want %d with no-store", rec.Code, want)
+				t.Errorf("%s %s: got %d, want %d with no-store", route.method, route.path, rec.Code, want)
 			}
+		}
+	}
+}
+
+func TestRuTrackerSetupOnlyTargetsEnabledSidecar(t *testing.T) {
+	mux := http.NewServeMux()
+	settings := services.NewDiscoverySettingsService(nil, nil, nil, nil)
+	RegisterDiscoverySettings(mux, settings, userAuthenticatorStub{user: domain.User{Username: "admin", Role: domain.UserRoleAdmin}})
+	const tracker = "/api/v1/settings/discovery/managed-jackett/rutracker"
+	for _, test := range []struct {
+		method, path, contentType, body string
+		status                          int
+	}{
+		{"GET", tracker, "", "", 404},
+		{"POST", tracker + "/setup", "application/json", "{}", 404},
+		{"PUT", tracker, "application/json", "{}", 404},
+		{"POST", tracker + "/setup", "text/plain", "{}", 415},
+		{"POST", tracker + "/setup", "application/json", "null", 400},
+		{"POST", tracker + "/setup", "application/json", "{} {}", 400},
+		{"POST", "/api/v1/settings/discovery/external/rutracker/setup", "application/json", "{}", 404},
+	} {
+		req := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
+		req.Header.Set("Content-Type", test.contentType)
+		req.SetBasicAuth("admin", "pass")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != test.status {
+			t.Errorf("%s %s: %d want %d", test.method, test.path, w.Code, test.status)
 		}
 	}
 }

@@ -59,6 +59,7 @@ func RegisterDiscoverySettings(mux *http.ServeMux, settings *services.DiscoveryS
 		}
 	}
 	routes := http.NewServeMux()
+	registerRuTracker(routes, endpoint, settings, authenticator)
 	routes.HandleFunc("GET "+endpoint, handler)
 	routes.HandleFunc("PUT "+endpoint, handler)
 	routes.HandleFunc("GET "+endpoint+"/status", handler)
