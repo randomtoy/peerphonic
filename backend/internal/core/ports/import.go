@@ -8,6 +8,8 @@ import (
 )
 
 type SourceImportResult struct {
+	// JobID is set when the metadata was accepted for a deferred scan.
+	JobID    string
 	SourceID string
 	Name     string
 	Tracks   int

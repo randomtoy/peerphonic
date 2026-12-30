@@ -251,6 +251,11 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		imported.Import.State != domain.SourceImportStateReady || imported.ContentKind != domain.ContentAudiobook || downloads.Load() != 6 {
 		t.Fatalf("unexpected import: %+v, %v", imported, err)
 	}
+	var repeated services.MetadataReceipt
+	if err := json.Unmarshal([]byte(request("POST", submit, body, 201)), &repeated); err != nil ||
+		repeated.Import == nil || *repeated.Import != *imported.Import || downloads.Load() != 6 {
+		t.Fatalf("repeated import: %+v, %v", repeated, err)
+	}
 	stored, err := os.ReadFile(filepath.Join(cfg.TorrentDir, imported.Import.SourceID+".torrent"))
 	if err != nil || string(stored) != strings.Replace(torrent, "01 a.flac", "01 b.flac", 1) {
 		t.Fatal("stored metadata differs from confirmed preview")

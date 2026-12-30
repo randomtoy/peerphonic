@@ -38,7 +38,7 @@ type application struct {
 	catalog             metadataCatalog
 	torrentProvider     *torrentprovider.Provider
 	soulseekProvider    *soulseekprovider.Client
-	magnetImporter      *torrentscanner.MagnetImporter
+	torrentImporter     *torrentscanner.Importer
 }
 
 type metadataCatalog interface {
@@ -71,10 +71,10 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	}
 	var torrentProvider *torrentprovider.Provider
 	var soulseekClient *soulseekprovider.Client
-	var magnetImporter *torrentscanner.MagnetImporter
+	var torrentImporter *torrentscanner.Importer
 	fail := func(err error) (*application, error) {
-		if magnetImporter != nil {
-			magnetImporter.Close()
+		if torrentImporter != nil {
+			torrentImporter.Close()
 		}
 		if torrentProvider != nil {
 			_ = torrentProvider.Close()
@@ -204,8 +204,6 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		cfg.TorrentDir, catalog, torrentProvider, metadata.TagExtractor{}, artwork,
 	)
 	scanManager := scanner.NewManager(ctx, scanner.NewGroup(localScanner, torrentScanner))
-	torrentImporter := torrentscanner.NewImporter(cfg.TorrentDir, scanManager)
-	torrentManager := torrentscanner.NewSourceManager(torrentProvider, scanManager)
 	if cfg.Scan {
 		report, err := scanManager.ScanNow(ctx)
 		if err != nil {
@@ -220,10 +218,11 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		}
 	}
 	previewer := torrentprovider.NewPreviewer(torrentProvider)
-	magnetImporter, err = torrentscanner.NewMagnetImporter(ctx, cfg.TorrentDir, torrentProvider, previewer, torrentImporter)
+	torrentImporter, err = torrentscanner.NewImporter(ctx, cfg.TorrentDir, torrentProvider, previewer, scanManager)
 	if err != nil {
-		return fail(fmt.Errorf("initialize magnet imports: %w", err))
+		return fail(fmt.Errorf("initialize torrent imports: %w", err))
 	}
+	torrentManager := torrentscanner.NewSourceManager(torrentProvider, torrentImporter)
 	scanManager.StartPeriodic(time.Duration(cfg.ScanIntervalSeconds) * time.Second)
 	if err := torrentProvider.ResumeTrackDownloads(ctx); err != nil {
 		logger.Warn("some torrent track downloads could not be resumed", "error", err)
@@ -277,7 +276,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		return services.NewCollectionSearch(discoverySettings, discoveryClient.NewSearch(), actor, query)
 	}
 	searches := services.NewSearchSessions(ctx, newCollectionSearch, previewer, catalog, services.DiscoveryImporters{
-		Files: torrentImporter, URIs: magnetImporter,
+		Files: torrentImporter, URIs: torrentImporter,
 	})
 	peerphonic.RegisterDiscoverySearches(mux, searches, userService)
 	peerphonic.RegisterDiscoverySettings(mux, discoverySettings, userService)
@@ -286,7 +285,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		catalog, streaming, artwork, userService, soulseekDiscovery, transcoder, scanManager,
 	))
 	mux.Handle("/", peerphonic.NewHandlerWithAuthenticatorAndCatalog(
-		cacheStatus, torrentImporter, magnetImporter, torrentManager, torrentProvider, downloadService,
+		cacheStatus, torrentImporter, torrentImporter, torrentManager, torrentProvider, downloadService,
 		userService, userService, soulseekMonitor, soulseekSearch, transferSettings, catalog, libraryCache,
 		scanManager,
 	))
@@ -300,7 +299,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		searches:            searches,
 		discoveryChecks:     discoveryChecks,
 		handler:             httpMetrics.Wrap(audit.Wrap(authLimiter.Wrap(mux))), catalog: catalog, torrentProvider: torrentProvider,
-		soulseekProvider: soulseekClient, magnetImporter: magnetImporter,
+		soulseekProvider: soulseekClient, torrentImporter: torrentImporter,
 	}, nil
 }
 
@@ -312,8 +311,8 @@ func (a *application) Close() error {
 	if a.discoveryChecks != nil {
 		a.discoveryChecks.Close()
 	}
-	if a.magnetImporter != nil {
-		a.magnetImporter.Close()
+	if a.torrentImporter != nil {
+		a.torrentImporter.Close()
 	}
 	if a.torrentProvider != nil {
 		if err := a.torrentProvider.Close(); err != nil {

@@ -3,7 +3,6 @@ package torrents
 import (
 	"context"
 	"crypto/sha256"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,28 +35,13 @@ func (s *magnetFetcherStub) FetchMagnetMetadata(ctx context.Context, _ string) (
 	return s.contents, nil
 }
 
-type completedImporterStub struct {
-	mu    sync.Mutex
-	calls int
-}
-
-func (s *completedImporterStub) Import(_ context.Context, source io.Reader, _ domain.ContentKind) (ports.SourceImportResult, error) {
-	if _, err := io.ReadAll(source); err != nil {
-		return ports.SourceImportResult{}, err
-	}
-	s.mu.Lock()
-	s.calls++
-	s.mu.Unlock()
-	return ports.SourceImportResult{SourceID: "source-id", Name: "Artist - Album", Tracks: 3}, nil
-}
-
 func TestMagnetImporterCompletesAndPersistsJob(t *testing.T) {
 	t.Parallel()
 
 	contents, magnet := magnetFixture(t)
 	root := t.TempDir()
-	manager, err := NewMagnetImporter(
-		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &completedImporterStub{},
+	manager, err := NewImporter(
+		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &scanControllerStub{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +55,7 @@ func TestMagnetImporterCompletesAndPersistsJob(t *testing.T) {
 		t.Fatalf("created import = %#v", created)
 	}
 	completed := waitForImportState(t, manager, domain.SourceImportStateReady)
-	if completed.Name != "Artist - Album" || completed.Tracks != 3 || completed.SourceID != "source-id" {
+	if completed.Name != "Artist - Album" || completed.Tracks != 1 || completed.SourceID != created.ID {
 		t.Fatalf("completed import = %#v", completed)
 	}
 	if _, err := os.Stat(filepath.Join(root, "imports", created.ID+".json")); err != nil {
@@ -85,9 +69,9 @@ func TestMagnetImporterResumesInterruptedMetadataFetch(t *testing.T) {
 	contents, magnet := magnetFixture(t)
 	root := t.TempDir()
 	started := make(chan struct{})
-	first, err := NewMagnetImporter(
+	first, err := NewImporter(
 		context.Background(), root,
-		&magnetFetcherStub{block: true, started: started}, nil, &completedImporterStub{},
+		&magnetFetcherStub{block: true, started: started}, nil, &scanControllerStub{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -102,15 +86,15 @@ func TestMagnetImporterResumesInterruptedMetadataFetch(t *testing.T) {
 	}
 	first.Close()
 
-	second, err := NewMagnetImporter(
-		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &completedImporterStub{},
+	second, err := NewImporter(
+		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &scanControllerStub{},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer second.Close()
 	completed := waitForImportState(t, second, domain.SourceImportStateReady)
-	if completed.Tracks != 3 {
+	if completed.Tracks != 1 {
 		t.Fatalf("resumed import = %#v", completed)
 	}
 }
@@ -138,7 +122,7 @@ func magnetFixture(t *testing.T) ([]byte, string) {
 	return contents, magnet.String()
 }
 
-func waitForImportState(t *testing.T, manager *MagnetImporter, state domain.SourceImportState) domain.SourceImport {
+func waitForImportState(t *testing.T, manager *Importer, state domain.SourceImportState) domain.SourceImport {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -162,9 +146,8 @@ func TestReviewedMagnetResumesWithOnlyHashAndVerifiedContents(t *testing.T) {
 	for _, changed := range []bool{false, true} {
 		root := t.TempDir()
 		scans := &scanControllerStub{}
-		importer := NewImporter(root, scans)
 		started := make(chan struct{})
-		first, err := NewMagnetImporter(t.Context(), root, nil, &magnetFetcherStub{block: true, started: started}, importer)
+		first, err := NewImporter(t.Context(), root, nil, &magnetFetcherStub{block: true, started: started}, scans)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +173,7 @@ func TestReviewedMagnetResumesWithOnlyHashAndVerifiedContents(t *testing.T) {
 			data = []byte("different metadata")
 			want = domain.SourceImportStateFailed
 		}
-		second, err := NewMagnetImporter(t.Context(), root, nil, &magnetFetcherStub{contents: data}, importer)
+		second, err := NewImporter(t.Context(), root, nil, &magnetFetcherStub{contents: data}, scans)
 		if err != nil {
 			t.Fatal(err)
 		}

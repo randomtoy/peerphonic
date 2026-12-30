@@ -108,6 +108,8 @@ func writeMetadataReceipt(w http.ResponseWriter, receipt services.MetadataReceip
 		http.Error(w, "discovery settings changed, repeat the search", http.StatusConflict)
 	case errors.Is(err, services.ErrPreviewUnconfirmed):
 		http.Error(w, "confirm the preview before importing", http.StatusConflict)
+	case errors.Is(err, ports.ErrSourceBusy):
+		http.Error(w, "another import for this source is in progress", http.StatusConflict)
 	case errors.Is(err, scanner.ErrScanInProgress):
 		http.Error(w, "metadata saved, library scan is already in progress", http.StatusConflict)
 	case errors.Is(err, services.ErrStalePreview):

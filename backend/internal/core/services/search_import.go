@@ -71,7 +71,11 @@ func (m *SearchSessions) importSelection(ctx context.Context, s *searchSession, 
 		if err != nil {
 			return MetadataReceipt{}, err
 		}
-		receipt.Import = &DiscoveryImport{SourceID: result.SourceID, Tracks: result.Tracks, State: domain.SourceImportStateReady}
+		state := domain.SourceImportStateReady
+		if result.JobID != "" {
+			state = domain.SourceImportStateScanning
+		}
+		receipt.Import = &DiscoveryImport{SourceID: result.SourceID, JobID: result.JobID, Tracks: result.Tracks, State: state}
 	case sel.data.MagnetURI != "":
 		if m.importers.URIs == nil {
 			return MetadataReceipt{}, ports.ErrUnsupportedSearch

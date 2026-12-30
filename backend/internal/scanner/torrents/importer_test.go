@@ -23,6 +23,16 @@ func (s *scanControllerStub) ScanNow(context.Context) (scanner.Report, error) {
 	return scanner.Report{}, nil
 }
 
+func testImporter(t *testing.T, root string, scans scanController) *Importer {
+	t.Helper()
+	m, err := NewImporter(t.Context(), root, nil, nil, scans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	return m
+}
+
 func TestImporterStoresMetainfoByInfoHashAndStartsScan(t *testing.T) {
 	t.Parallel()
 
@@ -37,7 +47,7 @@ func TestImporterStoresMetainfoByInfoHashAndStartsScan(t *testing.T) {
 	}
 	root := filepath.Join(t.TempDir(), "torrents")
 	scans := &scanControllerStub{}
-	importer := NewImporter(root, scans)
+	importer := testImporter(t, root, scans)
 	result, err := importer.Import(context.Background(), bytes.NewReader(contents), "")
 	if err != nil {
 		t.Fatalf("Import() error = %v", err)
@@ -71,20 +81,24 @@ func TestSourceManagerRemovesTorrentAndSynchronizesCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := provider.ReadCatalog(bytes.NewReader(contents))
+	defer provider.Close()
+	scans := &scanControllerStub{}
+	imports := testImporter(t, metadataRoot, scans)
+	result, err := imports.Import(t.Context(), bytes.NewReader(contents), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(metadataRoot, catalog.InfoHash+".torrent"), contents, 0o600); err != nil {
+	manager := NewSourceManager(provider, imports)
+	if err := manager.RemoveSource(t.Context(), result.SourceID, false); err != nil {
 		t.Fatal(err)
 	}
-	scans := &scanControllerStub{}
-	manager := NewSourceManager(provider, scans)
-	if err := manager.RemoveSource(context.Background(), catalog.InfoHash, false); err != nil {
-		t.Fatal(err)
+	if scans.calls != 2 {
+		t.Fatalf("scan calls = %d, want 2", scans.calls)
 	}
-	if scans.calls != 1 {
-		t.Fatalf("scan calls = %d, want 1", scans.calls)
+	for _, m := range []*Importer{imports, testImporter(t, metadataRoot, scans)} {
+		if jobs, err := m.SourceImports(t.Context()); err != nil || len(jobs) != 0 {
+			t.Fatalf("stale import after removal: %+v %v", jobs, err)
+		}
 	}
 }
 
@@ -102,7 +116,7 @@ func TestImportReportsSkippedRegistrationAndAllowsRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer catalog.Close()
-	importer := NewImporter(root, scanner.NewManager(ctx, New(root, catalog, provider)))
+	importer := testImporter(t, root, scanner.NewManager(ctx, New(root, catalog, provider)))
 	fixture := filepath.Join(t.TempDir(), "single.torrent")
 	writeTorrent(t, fixture, metainfo.Info{
 		Name: "Song.mp3", Length: 5, PieceLength: 16384, Pieces: make([]byte, 20),
@@ -145,7 +159,7 @@ func TestImportReportsSkippedRegistrationAndAllowsRetry(t *testing.T) {
 func TestImportedContentKindSurvivesReopenAndManualUpload(t *testing.T) {
 	root := t.TempDir()
 	data, _ := magnetFixture(t)
-	importer := NewImporter(root, &scanControllerStub{})
+	importer := testImporter(t, root, &scanControllerStub{})
 	result, err := importer.Import(t.Context(), bytes.NewReader(data), "audiobook")
 	if err != nil {
 		t.Fatal(err)

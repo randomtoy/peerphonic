@@ -3,11 +3,13 @@ package torrents
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	torrentprovider "github.com/randomtoy/peerphonic/backend/internal/adapters/providers/torrent"
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
@@ -19,53 +21,187 @@ type scanController interface {
 	ScanNow(ctx context.Context) (scanner.Report, error)
 }
 
-type Importer struct {
-	root  string
-	scans scanController
-}
-
-func NewImporter(root string, scans scanController) *Importer {
-	return &Importer{root: root, scans: scans}
-}
-
-func (i *Importer) Import(ctx context.Context, source io.Reader, kind domain.ContentKind) (ports.SourceImportResult, error) {
+// Import returns synchronously when the scanner is free. Once accepted,
+// the job belongs to the application, independent of the HTTP connection.
+func (m *Importer) Import(ctx context.Context, source io.Reader, kind domain.ContentKind) (ports.SourceImportResult, error) {
 	if kind != "" && kind != domain.ContentMusic && kind != domain.ContentAudiobook {
 		return ports.SourceImportResult{}, fmt.Errorf("invalid source content type")
 	}
-	contents, err := io.ReadAll(&contextReader{ctx: ctx, reader: source})
+	data, err := io.ReadAll(&contextReader{ctx: ctx, reader: source})
 	if err != nil {
 		return ports.SourceImportResult{}, fmt.Errorf("read torrent upload: %w", err)
 	}
-	metadata, err := torrentprovider.ParseCatalog(bytes.NewReader(contents))
+	record, err := fileRecord(data, kind)
 	if err != nil {
 		return ports.SourceImportResult{}, err
 	}
-	if err := os.MkdirAll(i.root, 0o755); err != nil {
-		return ports.SourceImportResult{}, fmt.Errorf("create torrent metadata directory: %w", err)
+	id := record.Import.ID
+	m.mu.Lock()
+	if ctx.Err() != nil || m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return ports.SourceImportResult{}, context.Canceled
 	}
-	target := filepath.Join(i.root, metadata.InfoHash+".torrent")
-	if err := i.writeMetadata(target, contents); err != nil {
+	if prev, ok := m.jobs[id]; ok {
+		same := prev.File != nil && prev.File.Digest == record.File.Digest &&
+			(kind == "" || prev.File.ContentKind == kind)
+		switch prev.Import.State {
+		case domain.SourceImportStateScanning, domain.SourceImportStateFetching:
+			m.mu.Unlock()
+			if !same {
+				return ports.SourceImportResult{}, ports.ErrSourceBusy
+			}
+			return importResult(prev.Import), nil
+		case domain.SourceImportStateReady:
+			if same && m.verifySaved(prev) == nil {
+				m.mu.Unlock()
+				return importResult(prev.Import), nil
+			}
+		}
+	}
+	if err := m.storeLocked(record); err != nil {
+		m.mu.Unlock()
 		return ports.SourceImportResult{}, err
+	}
+	m.wg.Add(1)
+	m.mu.Unlock()
+	defer m.wg.Done()
+	// A failed registration can be retried without touching the saved file.
+	if m.verifySaved(record) != nil {
+		if err := m.save(record, data); err != nil {
+			m.fail(id, err)
+			return ports.SourceImportResult{}, err
+		}
+	}
+	err = m.scan(record)
+	if errors.Is(err, scanner.ErrScanInProgress) {
+		m.wg.Go(func() { m.retryScan(record) })
+		return importResult(record.Import), nil
+	}
+	if err != nil {
+		return ports.SourceImportResult{}, err
+	}
+	record.Import.State = domain.SourceImportStateReady
+	return importResult(record.Import), nil
+}
+
+func importResult(job domain.SourceImport) ports.SourceImportResult {
+	result := ports.SourceImportResult{SourceID: job.SourceID, Name: job.Name, Tracks: job.Tracks}
+	if job.State != domain.SourceImportStateReady {
+		result.JobID = job.ID
+	}
+	return result
+}
+
+func fileRecord(data []byte, kind domain.ContentKind) (importRecord, error) {
+	metadata, err := torrentprovider.ParseCatalog(bytes.NewReader(data))
+	if err != nil {
+		return importRecord{}, err
+	}
+	now := time.Now().UTC()
+	return importRecord{
+		Import: domain.SourceImport{ID: metadata.InfoHash, SourceID: metadata.InfoHash, Name: metadata.Name,
+			Provider: torrentprovider.Name, Tracks: len(metadata.Tracks), State: domain.SourceImportStateScanning,
+			CreatedAt: now, UpdatedAt: now},
+		File: &ports.SourceReview{ContentKind: kind, Digest: sha256.Sum256(data)},
+	}, nil
+}
+
+func (m *Importer) save(record importRecord, data []byte) error {
+	base := filepath.Join(m.root, record.Import.ID)
+	if err := m.writeMetadata(base+".torrent", data); err != nil {
+		return err
 	}
 	// A manual upload has no classification and preserves an existing one.
-	if kind != "" {
-		if err := i.writeMetadata(filepath.Join(i.root, metadata.InfoHash+".kind"), []byte(kind)); err != nil {
-			return ports.SourceImportResult{}, fmt.Errorf("save source content type: %w", err)
+	if kind := record.File.ContentKind; kind != "" {
+		if err := m.writeMetadata(base+".kind", []byte(kind)); err != nil {
+			return fmt.Errorf("save source content type: %w", err)
 		}
 	}
-	report, err := i.scans.ScanNow(ctx)
+	return nil
+}
+
+// verifySaved prevents a retry from registering a missing or replaced file.
+func (m *Importer) verifySaved(record importRecord) error {
+	base := filepath.Join(m.root, record.Import.ID)
+	f, err := os.Open(base + ".torrent")
 	if err != nil {
-		return ports.SourceImportResult{}, fmt.Errorf("scan imported torrent metadata: %w", err)
+		return err
 	}
-	// A scan may succeed overall even when this particular source was skipped.
-	for _, warning := range report.Warnings {
-		if warning.Path == target && errors.Is(warning.Err, errSkippedTorrent) {
-			return ports.SourceImportResult{}, fmt.Errorf("register imported torrent: %w", warning.Err)
+	defer f.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		return err
+	}
+	if !bytes.Equal(hash.Sum(nil), record.File.Digest[:]) {
+		return ports.ErrMetadataMismatch
+	}
+	if kind := record.File.ContentKind; kind != "" {
+		stored, err := os.ReadFile(base + ".kind")
+		if err != nil {
+			return err
+		}
+		if string(stored) != string(kind) {
+			return ports.ErrMetadataMismatch
 		}
 	}
-	return ports.SourceImportResult{
-		SourceID: metadata.InfoHash, Name: metadata.Name, Tracks: len(metadata.Tracks),
-	}, nil
+	return nil
+}
+
+func (m *Importer) scan(record importRecord) error {
+	id := record.Import.ID
+	report, err := m.scans.ScanNow(m.ctx)
+	if m.ctx.Err() != nil {
+		return m.ctx.Err()
+	}
+	if errors.Is(err, scanner.ErrScanInProgress) {
+		return err
+	}
+	if err == nil {
+		target := filepath.Join(m.root, id+".torrent")
+		for _, warning := range report.Warnings {
+			if warning.Path == target && errors.Is(warning.Err, errSkippedTorrent) {
+				err = fmt.Errorf("register imported torrent: %w", warning.Err)
+				break
+			}
+		}
+	}
+	if err == nil {
+		err = m.verifySaved(record)
+	}
+	if err != nil {
+		m.fail(id, err)
+		return err
+	}
+	record.Import.State = domain.SourceImportStateReady
+	record.Import.UpdatedAt = time.Now().UTC()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.storeLocked(record); err != nil {
+		// The disk record still requests a scan on restart. Do not leave an
+		// inactive job in the running state for this process.
+		record.Import.State = domain.SourceImportStateFailed
+		record.Import.Error = "could not save import status"
+		m.jobs[id] = record
+		return err
+	}
+	return nil
+}
+
+func (m *Importer) retryScan(record importRecord) {
+	for {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-time.After(scanRetryInterval):
+		}
+		if err := m.verifySaved(record); err != nil {
+			m.fail(record.Import.ID, err)
+			return
+		}
+		if !errors.Is(m.scan(record), scanner.ErrScanInProgress) {
+			return
+		}
+	}
 }
 
 func (i *Importer) writeMetadata(target string, contents []byte) error {

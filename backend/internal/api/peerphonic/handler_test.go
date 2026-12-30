@@ -19,6 +19,7 @@ import (
 type cacheStatusStub struct{}
 
 type sourceImporterStub struct {
+	jobID    string
 	contents string
 }
 
@@ -88,7 +89,7 @@ func (s *sourceImporterStub) Import(_ context.Context, source io.Reader, _ domai
 		return ports.SourceImportResult{}, err
 	}
 	s.contents = string(contents)
-	return ports.SourceImportResult{SourceID: "abc", Name: "Album", Tracks: 2}, nil
+	return ports.SourceImportResult{SourceID: "abc", Name: "Album", Tracks: 2, JobID: s.jobID}, nil
 }
 
 func (cacheStatusStub) Stats(context.Context) (domain.CacheStats, error) {
@@ -632,6 +633,14 @@ func TestTorrentImportRequiresBasicAuthentication(t *testing.T) {
 		!strings.Contains(response.Body.String(), `"id":"abc"`) ||
 		!strings.Contains(response.Body.String(), `"tracks":2`) {
 		t.Fatalf("status = %d, body = %s, imported = %q", response.Code, response.Body.String(), importer.contents)
+	}
+	importer.jobID = "queued"
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/torrents", strings.NewReader("torrent"))
+	request.SetBasicAuth("alice", "secret")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"jobId":"queued"`) {
+		t.Fatalf("queued import: %d %s", response.Code, response.Body.String())
 	}
 }
 

@@ -13,17 +13,17 @@ import (
 )
 
 type importRecorder struct {
-	files, jobs int
-	data, uri   string
-	kind        domain.ContentKind
-	review      *ports.SourceReview
+	files, jobs      int
+	data, uri, jobID string
+	kind             domain.ContentKind
+	review           *ports.SourceReview
 }
 
 func (r *importRecorder) Import(_ context.Context, src io.Reader, kind domain.ContentKind) (ports.SourceImportResult, error) {
 	data, err := io.ReadAll(src)
 	r.files++
 	r.data, r.kind = string(data), kind
-	return ports.SourceImportResult{SourceID: "stored", Tracks: 2}, err
+	return ports.SourceImportResult{SourceID: "stored", Tracks: 2, JobID: r.jobID}, err
 }
 func (r *importRecorder) ImportURI(_ context.Context, uri string, review *ports.SourceReview) (domain.SourceImport, error) {
 	r.jobs++
@@ -125,7 +125,7 @@ func TestConcurrentImportReturnsOneReceiptWithoutReusingApproval(t *testing.T) {
 		m, owner, v := metadataSession(t, func(context.Context, domain.OfferRef) (ports.OfferMetadata, error) {
 			return ports.OfferMetadata{Torrent: []byte("valid")}, nil
 		})
-		rec := &importRecorder{}
+		rec := &importRecorder{jobID: "queued"}
 		m.importers.Files = rec
 		m.previewer = previewFetcher(nil)
 		id := v.Results[0].Offers[0].ID
@@ -138,7 +138,8 @@ func TestConcurrentImportReturnsOneReceiptWithoutReusingApproval(t *testing.T) {
 		}
 		submit := func() {
 			got, err := m.ImportPreview(t.Context(), owner, v.ID, "same", id, view.PreviewID)
-			if err != nil || got.Import == nil || got.Import.SourceID != "stored" || got.PreviewID != view.PreviewID {
+			if err != nil || got.Import == nil || got.Import.SourceID != "stored" || got.PreviewID != view.PreviewID ||
+				got.Import.JobID != "queued" || got.Import.State != domain.SourceImportStateScanning {
 				t.Errorf("repeated import: %+v %v", got, err)
 				return
 			}

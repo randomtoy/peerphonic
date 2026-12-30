@@ -741,6 +741,10 @@ func newHandlerWithCatalog(
 			}
 			request.Body = http.MaxBytesReader(writer, request.Body, ports.MaxTorrentMetadataBytes)
 			result, err := torrentImporter.Import(request.Context(), request.Body, "")
+			if errors.Is(err, ports.ErrSourceBusy) {
+				http.Error(writer, "another import for this source is in progress", http.StatusConflict)
+				return
+			}
 			if errors.Is(err, scanner.ErrScanInProgress) {
 				http.Error(writer, "library scan is already in progress", http.StatusConflict)
 				return
@@ -750,12 +754,17 @@ func newHandlerWithCatalog(
 				return
 			}
 			writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-			writer.WriteHeader(http.StatusCreated)
+			status := http.StatusCreated
+			if result.JobID != "" {
+				status = http.StatusAccepted
+			}
+			writer.WriteHeader(status)
 			_ = json.NewEncoder(writer).Encode(struct {
 				ID     string `json:"id"`
 				Name   string `json:"name"`
 				Tracks int    `json:"tracks"`
-			}{ID: result.SourceID, Name: result.Name, Tracks: result.Tracks})
+				JobID  string `json:"jobId,omitempty"`
+			}{ID: result.SourceID, Name: result.Name, Tracks: result.Tracks, JobID: result.JobID})
 		})
 	}
 	if uriImporter != nil {
