@@ -365,6 +365,8 @@ An import fails if the scanner skips the selected torrent, a source is
 missing or the database check fails. Other torrents' warnings are ignored.
 The optional `warnings` count includes issues such as unreadable cached tags
 that still allow registration. The import response also includes this count.
+Manual and scheduled scans update completed jobs too. If a previously
+skipped file is restored, the next scan can verify it and clear the error.
 Catalog readiness does not guarantee peer availability.
 
 ## Soulseek and slskd

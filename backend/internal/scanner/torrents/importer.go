@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -287,4 +288,65 @@ func (r *contextReader) Read(buffer []byte) (int, error) {
 		return 0, err
 	}
 	return r.reader.Read(buffer)
+}
+
+// afterScan reconciles completed jobs with the atomic provider replacement.
+// Active jobs verify their own result in scan. Only a transition back to
+// ready needs another database lookup, even for large libraries.
+func (m *Importer) afterScan(ctx context.Context, registered map[string]string, warnings []scanner.Warning) error {
+	counts := make(map[string]int)
+	for _, warning := range warnings {
+		counts[warning.Path]++
+	}
+	m.mu.Lock()
+	jobs := maps.Clone(m.jobs)
+	m.mu.Unlock()
+	var saveErr error
+	for id, record := range jobs {
+		before := record.Import
+		if ctx.Err() != nil || m.ctx.Err() != nil {
+			break
+		}
+		if record.File == nil {
+			continue
+		}
+		path := filepath.Join(m.root, id+".torrent")
+		count := counts[path]
+		switch record.Import.State {
+		case domain.SourceImportStateReady:
+			if registered[path] != id {
+				record.Import.State = domain.SourceImportStateFailed
+				record.Import.Error = importError(errMissingSources)
+				if count > 0 {
+					record.Import.Error = importError(errSkippedTorrent)
+				}
+			} else if count == record.Import.Warnings {
+				continue
+			}
+		case domain.SourceImportStateFailed:
+			if registered[path] != id {
+				continue
+			}
+			// A new scan may have repaired an earlier registration failure.
+			record.Import.State = domain.SourceImportStateReady
+			if err := m.reconcileSaved(&record); err != nil {
+				continue
+			}
+			record.Import.Error = ""
+		default:
+			continue
+		}
+		record.Import.Warnings = count
+		record.Import.UpdatedAt = time.Now().UTC()
+		// The source may have been removed or resubmitted during verification.
+		m.mu.Lock()
+		if current, ok := m.jobs[id]; ok && current.Import == before {
+			m.jobs[id] = record
+			if err := m.persistLocked(record); err != nil {
+				saveErr = errors.New("could not save updated import status")
+			}
+		}
+		m.mu.Unlock()
+	}
+	return saveErr
 }

@@ -86,7 +86,8 @@ func TestRestartRechecksCatalogAndAllowsRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer catalog.Close()
-	manager := scanner.NewManager(ctx, New(root, catalog, torrentprovider.New()))
+	runner := New(root, catalog, torrentprovider.New())
+	manager := scanner.NewManager(ctx, runner)
 	first := testImporterWithCatalog(t, root, manager, catalog)
 	if _, err := first.Import(ctx, bytes.NewReader(data), domain.ContentMusic); err != nil {
 		t.Fatal(err)
@@ -97,10 +98,34 @@ func TestRestartRechecksCatalogAndAllowsRepair(t *testing.T) {
 	}
 	second := testImporterWithCatalog(t, root, manager, catalog)
 	waitForImportState(t, second, domain.SourceImportStateFailed)
-	if _, err := second.Import(ctx, bytes.NewReader(data), domain.ContentMusic); err != nil {
+	runner.TrackImports(second)
+	rescan := func(want domain.SourceImportState) domain.SourceImport {
+		t.Helper()
+		if _, err := manager.ScanNow(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return waitForImportState(t, second, want)
+	}
+	job := rescan(domain.SourceImportStateReady)
+	path := filepath.Join(root, job.ID+".torrent")
+	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	waitForImportState(t, second, domain.SourceImportStateReady)
+	if got := rescan(domain.SourceImportStateFailed); got.Warnings != 1 || !strings.Contains(got.Error, "skipped") {
+		t.Fatalf("skipped on rescan: %+v", got)
+	}
+	second.Close()
+	third := testImporterWithCatalog(t, root, manager, catalog)
+	runner.TrackImports(third)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.ScanNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitForImportState(t, third, domain.SourceImportStateReady); got.Warnings != 0 || got.Error != "" {
+		t.Fatalf("restored: %+v", got)
+	}
 }
 
 type brokenTags struct{}

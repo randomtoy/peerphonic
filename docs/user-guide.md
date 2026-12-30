@@ -123,7 +123,7 @@ returns the original result without starting a second import.
 **In catalog** means that every supported audio file was registered. A scan
 warning can mean that tags could not be read and the track still uses its
 filename. **Failed** shows the reason for the failure. If a scan failed,
-fix the reported issue and retry the import.
+fix the reported issue and select **Scan now** to check the saved file again.
 
 Use **Filters** to narrow the current results by content type, collection,
 indexer, format, size, year, author, series, seeders or freeleech. Enter

@@ -223,6 +223,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	if err != nil {
 		return fail(fmt.Errorf("initialize torrent imports: %w", err))
 	}
+	torrentScanner.TrackImports(torrentImporter)
 	torrentManager := torrentscanner.NewSourceManager(torrentProvider, torrentImporter)
 	scanManager.StartPeriodic(time.Duration(cfg.ScanIntervalSeconds) * time.Second)
 	if err := torrentProvider.ResumeTrackDownloads(ctx); err != nil {
