@@ -31,6 +31,16 @@ func (m *SearchSessions) ImportPreview(ctx context.Context, actor domain.User, s
 // The session gate covers validation and handoff. No new indexer response
 // or client-supplied payload can replace the bytes reviewed by this user.
 func (m *SearchSessions) importSelection(ctx context.Context, s *searchSession, resultID, offerID, previewID string) (MetadataReceipt, error) {
+	// A lost response can be retried even after the caller previews another
+	// offer. The session gate serializes concurrent submissions of one ID.
+	if previous, ok := s.imports[previewID]; ok {
+		if previous.ResultID != resultID || previous.OfferID != offerID {
+			return MetadataReceipt{}, ErrStalePreview
+		}
+		result := *previous.Import
+		previous.Import = &result
+		return previous, nil
+	}
 	sel := s.prepared
 	if sel.id != offerID || previewID == "" || sel.previewID != previewID {
 		return MetadataReceipt{}, ErrStalePreview
@@ -74,6 +84,12 @@ func (m *SearchSessions) importSelection(ctx context.Context, s *searchSession, 
 	default:
 		return MetadataReceipt{}, ErrStalePreview
 	}
+	if s.imports == nil {
+		s.imports = make(map[string]MetadataReceipt)
+	}
+	s.imports[previewID] = receipt
 	s.prepared = preparedOffer{}
+	result := *receipt.Import
+	receipt.Import = &result
 	return receipt, nil
 }

@@ -119,3 +119,48 @@ func TestImportReviewedMagnetPrefersAvailableBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestConcurrentImportReturnsOneReceiptWithoutReusingApproval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, owner, v := metadataSession(t, func(context.Context, domain.OfferRef) (ports.OfferMetadata, error) {
+			return ports.OfferMetadata{Torrent: []byte("valid")}, nil
+		})
+		rec := &importRecorder{}
+		m.importers.Files = rec
+		m.previewer = previewFetcher(nil)
+		id := v.Results[0].Offers[0].ID
+		view, err := m.Preview(t.Context(), owner, v.ID, "same", id, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.ConfirmPreview(t.Context(), owner, v.ID, "same", id, view.PreviewID, domain.ContentMusic); err != nil {
+			t.Fatal(err)
+		}
+		submit := func() {
+			got, err := m.ImportPreview(t.Context(), owner, v.ID, "same", id, view.PreviewID)
+			if err != nil || got.Import == nil || got.Import.SourceID != "stored" || got.PreviewID != view.PreviewID {
+				t.Errorf("repeated import: %+v %v", got, err)
+				return
+			}
+			got.Import.SourceID = "caller copy"
+		}
+		for range 8 {
+			go submit()
+		}
+		synctest.Wait()
+		other := v.Results[0].Offers[1].ID
+		if _, err := m.Preview(t.Context(), owner, v.ID, "same", other, false); err != nil {
+			t.Fatal(err)
+		}
+		submit()
+		if _, err := m.ImportPreview(t.Context(), owner, v.ID, "same", other, view.PreviewID); !errors.Is(err, ErrStalePreview) {
+			t.Fatalf("replayed for different offer: %v", err)
+		}
+		if _, err := m.ImportPreview(t.Context(), domain.User{Username: owner.Username}, v.ID, "same", id, view.PreviewID); !errors.Is(err, ports.ErrForbidden) {
+			t.Fatalf("replayed without permission: %v", err)
+		}
+		if rec.files != 1 {
+			t.Fatalf("got %d importer calls", rec.files)
+		}
+	})
+}

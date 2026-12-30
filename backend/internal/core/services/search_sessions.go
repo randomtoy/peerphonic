@@ -65,6 +65,7 @@ type searchSession struct {
 	settingsVersion int64
 	metadataGate    chan struct{}
 	prepared        preparedOffer
+	imports         map[string]MetadataReceipt
 	batch           uint64
 	defaults        ports.DiscoveryFilters
 	id              string
