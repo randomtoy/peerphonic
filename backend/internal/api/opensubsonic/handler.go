@@ -32,6 +32,7 @@ const (
 )
 
 type Handler struct {
+	playerUser  func(*http.Request) (domain.User, bool)
 	catalog     ports.Catalog
 	streams     *services.StreamingService
 	artwork     *services.ArtworkService
@@ -108,7 +109,7 @@ func NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
 	discovery *services.DiscoveryService,
 	transcoder ports.AudioTranscoder,
 	scans ...scanController,
-) http.Handler {
+) *Handler {
 	var source sourceDiscovery
 	if discovery != nil {
 		source = discovery
@@ -130,14 +131,45 @@ func NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
 	return handler
 }
 
+// WithPlayerSessions enables a narrow subset of OpenSubsonic for browser clients.
+func (h Handler) WithPlayerSessions(lookup func(*http.Request) (domain.User, bool)) http.Handler {
+	h.playerUser = lookup
+	return &h
+}
+
+func (h *Handler) playerRequest(r *http.Request, endpoint string) bool {
+	if h.playerUser == nil || r.Header.Get("Sec-Fetch-Site") != "same-origin" ||
+		r.Form.Has("u") || r.Form.Has("p") || r.Form.Has("t") || r.Form.Has("s") {
+		return false
+	}
+	switch endpoint {
+	case "getCoverArt", "stream":
+		return r.Method == http.MethodGet || r.Method == http.MethodHead
+	case "search3", "getAlbumList2", "getAlbum", "getStarred2":
+		return r.Method == http.MethodGet && r.Header.Get("X-Peerphonic-Player") == "1"
+	case "star", "unstar":
+		return r.Method == http.MethodPost && r.Header.Get("X-Peerphonic-Player") == "1"
+	}
+	return false
+}
+
 func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	endpoint := strings.TrimSuffix(path.Base(request.URL.Path), ".view")
 	if err := request.ParseForm(); err != nil {
 		h.writeError(writer, request, http.StatusBadRequest, 10, "Invalid request parameters")
 		return
 	}
-	user, err := h.authenticate(request)
-	if err != nil {
+	var user domain.User
+	var authenticated bool
+	if h.playerRequest(request, endpoint) {
+		writer.Header().Set("Cache-Control", "private, no-store")
+		user, authenticated = h.playerUser(request)
+	} else {
+		var err error
+		user, err = h.authenticate(request)
+		authenticated = err == nil
+	}
+	if !authenticated {
 		h.writeError(writer, request, http.StatusUnauthorized, 40, "Wrong username or password")
 		return
 	}
@@ -319,7 +351,9 @@ func (h *Handler) getCoverArt(writer http.ResponseWriter, request *http.Request)
 	}
 	defer resolved.Content.Close()
 	writer.Header().Set("Content-Type", resolved.ContentType)
-	writer.Header().Set("Cache-Control", "public, max-age=86400")
+	if writer.Header().Get("Cache-Control") == "" {
+		writer.Header().Set("Cache-Control", "private, max-age=86400")
+	}
 	http.ServeContent(writer, request, resolved.Name, resolved.ModTime, resolved.Content)
 }
 
