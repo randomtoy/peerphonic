@@ -34,9 +34,39 @@ type OfferMetadataResolver interface {
 
 // TorrentPreview describes a selection without exposing provider references.
 type TorrentPreview struct {
-	Tracks     int   `json:"tracks"`
-	Files      int   `json:"files"`
-	TotalBytes int64 `json:"totalBytes"`
+	Tracks       int            `json:"tracks"`
+	Files        int            `json:"files"`
+	TotalBytes   int64          `json:"totalBytes"`
+	Albums       []PreviewAlbum `json:"albums"`
+	SkippedFiles []PreviewFile  `json:"skippedFiles,omitempty"`
+}
+
+// Album and disc totals include audio only. Non-audio files are listed once
+// for the entire selection, even when shared between multiple discs.
+type PreviewAlbum struct {
+	Artist    string        `json:"artist"`
+	Title     string        `json:"title"`
+	SizeBytes int64         `json:"sizeBytes"`
+	Discs     []PreviewDisc `json:"discs"`
+}
+
+type PreviewDisc struct {
+	Number    int            `json:"number"`
+	SizeBytes int64          `json:"sizeBytes"`
+	Tracks    []PreviewTrack `json:"tracks"`
+}
+
+type PreviewTrack struct {
+	Number    int    `json:"number"`
+	Title     string `json:"title"`
+	Format    string `json:"format"`
+	SizeBytes int64  `json:"sizeBytes"`
+}
+
+type PreviewFile struct {
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"sizeBytes"`
+	Reason    string `json:"reason"`
 }
 
 type TorrentPreviewer interface {

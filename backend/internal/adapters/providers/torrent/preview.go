@@ -39,7 +39,7 @@ func (*Previewer) PreviewTorrent(data []byte) (ports.TorrentPreview, error) {
 	case len(catalog.Tracks) == 0:
 		return ports.TorrentPreview{}, ports.ErrNoAudioFiles
 	}
-	return ports.TorrentPreview{Tracks: len(catalog.Tracks), Files: len(catalog.Files), TotalBytes: catalog.TotalBytes}, nil
+	return previewContents(catalog), nil
 }
 
 func (p *Previewer) FetchMagnetMetadata(ctx context.Context, uri string) ([]byte, error) {
