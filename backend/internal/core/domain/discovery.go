@@ -85,7 +85,7 @@ func NewDiscoveredCollection(metadata CollectionMetadata, offers ...SourceOffer)
 	if metadata.CollectionKind == "" {
 		metadata.CollectionKind = CollectionUnknown
 	}
-	if !metadata.CollectionKind.compatibleWith(metadata.ContentKind) {
+	if !metadata.CollectionKind.CompatibleWith(metadata.ContentKind) {
 		return DiscoveredCollection{}, fmt.Errorf("invalid discovery classification: %q, %q", metadata.ContentKind, metadata.CollectionKind)
 	}
 	if len(offers) == 0 {
@@ -103,7 +103,7 @@ func NewDiscoveredCollection(metadata CollectionMetadata, offers ...SourceOffer)
 	}, nil
 }
 
-func (kind CollectionKind) compatibleWith(content ContentKind) bool {
+func (kind CollectionKind) CompatibleWith(content ContentKind) bool {
 	switch kind {
 	case CollectionUnknown:
 		return content == ContentUnknown || content == ContentMusic || content == ContentAudiobook
