@@ -111,6 +111,32 @@
             <div id="scan-history" class="source-list"></div>
           </section>
 
+          <section class="panel" aria-labelledby="discovery-title">
+            <div class="section-heading">
+              <div><p class="eyebrow">INDEXERS</p><h2 id="discovery-title">Torrent discovery</h2><p class="section-description">Search configured indexers without adding anything to the library.</p></div>
+              <span id="discovery-count" class="pill">No search</span>
+            </div>
+            <form id="discovery-form" class="search-form">
+              <label>Search terms<input id="discovery-query" type="search" maxlength="512" placeholder="Artist, album, author or book" autocomplete="off" required></label>
+              <label>Content<select id="discovery-scope">
+                <option value="music">Music</option>
+                <option value="audiobook">Audiobooks</option>
+                <option value="all">All audio</option>
+              </select></label>
+              <div class="source-actions">
+                <button class="button primary" type="submit">Search</button>
+                <button id="discovery-cancel" class="button secondary" type="button" hidden>Cancel</button>
+              </div>
+            </form>
+            <p id="discovery-message" class="form-message" role="status"></p>
+            <ul id="discovery-sources" aria-label="Indexer status"></ul>
+            <div id="discovery-results" class="source-list"></div>
+            <div id="discovery-pages" class="source-actions" hidden>
+              <button id="discovery-prev" class="button secondary" type="button">Previous</button>
+              <button id="discovery-next" class="button secondary" type="button">Next</button>
+            </div>
+          </section>
+
           <section id="sources-section" class="panel" aria-labelledby="sources-title">
             <div class="section-heading">
               <div><p class="eyebrow">LIBRARY SOURCES</p><h2 id="sources-title">Imported torrents</h2><p class="section-description">Pause, pin or remove sources already connected to the library.</p></div>

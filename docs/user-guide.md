@@ -30,8 +30,8 @@ available, with directory and filename fallbacks.
 ## Dashboard workspaces
 
 - **Overview** summarizes the library, providers, cache, and current activity.
-- **Sources** scans local music and manages torrent files, magnets, and provider
-  status.
+- **Sources** scans local music, searches torrent indexers and manages imported
+  torrents and magnets.
 - **Search** queries Soulseek when slskd is enabled and the account has access.
 - **Activity** shows queued, downloading, stalled, failed, cached, and seeding
   work across remote providers.
@@ -61,6 +61,20 @@ granted individual capabilities:
 
 Only administrators can assign capabilities, create administrators, or manage
 administrator accounts. Delegated user managers cannot elevate themselves.
+
+## Search torrent indexers
+
+With [Jackett or Prowlarr configured](configuration.md#search-sessions), open
+**Sources → Torrent discovery**. Enter search terms, choose **Music**,
+**Audiobooks** or **All audio**, then select **Search**. All audio includes
+listings whose content type is still unknown. Switching modes starts a fresh
+search with the current terms.
+
+Results appear as each indexer responds. Check the status next to each
+indexer for failures or rate limits. **Cancel** stops unfinished requests and
+keeps the results already received. **Previous** and **Next** browse these
+results without sending new queries to indexers. Searching alone does not
+add anything to the library.
 
 ## Add a torrent source
 

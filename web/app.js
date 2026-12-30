@@ -216,6 +216,10 @@ function empty(message) {
 }
 
 function showDashboard(visible) {
+  if (!visible) {
+    clearDiscovery();
+    discovery.form.reset();
+  }
   elements.loginPanel.hidden = visible;
   elements.dashboard.hidden = !visible;
   elements.logout.hidden = !visible;
@@ -815,6 +819,157 @@ function renderSoulseekAlbumPreview(article, album, sourceId) {
     </ol>`;
 }
 
+const discovery = {
+  form: document.querySelector("#discovery-form"),
+  query: document.querySelector("#discovery-query"),
+  scope: document.querySelector("#discovery-scope"),
+  cancel: document.querySelector("#discovery-cancel"),
+  count: document.querySelector("#discovery-count"),
+  message: document.querySelector("#discovery-message"),
+  sources: document.querySelector("#discovery-sources"),
+  results: document.querySelector("#discovery-results"),
+  pages: document.querySelector("#discovery-pages"),
+  prev: document.querySelector("#discovery-prev"),
+  next: document.querySelector("#discovery-next"),
+};
+const discoveryEndpoint = "/api/v1/discovery/searches";
+const discoveryPageSize = 50;
+let activeDiscovery = null;
+
+function clearDiscovery() {
+  const previous = activeDiscovery;
+  activeDiscovery = null;
+  if (previous) {
+    window.clearTimeout(previous.timer);
+    if (previous.running && previous.path) {
+      api(previous.path, { method: "DELETE" }).catch(() => {});
+    }
+  }
+  discovery.message.className = "form-message";
+  discovery.message.textContent = "";
+  discovery.count.textContent = "No search";
+  discovery.sources.replaceChildren();
+  discovery.results.replaceChildren();
+  discovery.cancel.hidden = discovery.pages.hidden = true;
+}
+
+function renderDiscovery(search, view) {
+  search.running = view.state === "running";
+  search.expiresAt = Date.parse(view.expiresAt);
+  discovery.cancel.hidden = !search.running;
+  discovery.cancel.disabled = false;
+  discovery.count.textContent = `${view.total} result${view.total === 1 ? "" : "s"}`;
+  const messages = {
+    running: "Searching…",
+    cancelled: "Search cancelled.",
+    completed: view.total ? "Search complete." : "No results found.",
+    failed: "All indexers failed.",
+  };
+  discovery.message.classList.toggle("error", view.state === "failed");
+  discovery.message.textContent = view.sources.length ? messages[view.state] : "No indexers configured. Connect Jackett or Prowlarr to search.";
+  const connections = new Map(view.sources.map((source) => [source.connectionId, source.connectionName]));
+  discovery.sources.replaceChildren(...view.sources.map((source) => {
+    const item = document.createElement("li");
+    item.className = source.state === "failed" ? "pill failed" : "pill";
+    const name = [source.connectionName, source.indexerId].filter(Boolean).join(" / ");
+    const detail = source.failure ? source.failure.replaceAll("_", " ") : source.state;
+    item.textContent = `${name} · ${detail}${source.state === "completed" ? " · " + source.count : ""}`;
+    return item;
+  }));
+  const kinds = { music: "Music", audiobook: "Audiobook", unknown: "Unknown" };
+  discovery.results.innerHTML = view.results.map((result) => {
+    const offers = result.offers.map((offer) => {
+      const size = offer.sizeBytes == null ? "" : formatBytes(offer.sizeBytes);
+      const label = offer.indexerName || [connections.get(offer.connectionId), offer.indexerId].filter(Boolean).join(" / ");
+      return [label, size].filter(Boolean).join(" · ");
+    });
+    const details = [result.artist || result.author, result.series, result.year, ...offers].filter(Boolean);
+    return `<article class="source-row"><div class="source-copy">
+      <h3>${escapeHTML(result.title)}</h3>
+      <p class="source-meta">${details.map((detail) => `<span>${escapeHTML(detail)}</span>`).join("")}</p>
+    </div><span class="status">${kinds[result.contentKind] || "Unknown"}</span></article>`;
+  }).join("");
+  discovery.pages.hidden = view.total <= discoveryPageSize;
+  discovery.prev.disabled = search.offset === 0;
+  discovery.next.disabled = search.offset + discoveryPageSize >= view.total;
+  if (search.running) search.timer = window.setTimeout(() => readDiscovery(search), 1000);
+}
+
+function discoveryError(search, error) {
+  if (search !== activeDiscovery) return;
+  if (search.running && Date.now() < search.expiresAt && (!error.status || error.status >= 500)) {
+    search.timer = window.setTimeout(() => readDiscovery(search), 1000);
+  }
+  if ([401, 403, 404].includes(error.status)) {
+    search.running = false;
+    clearDiscovery();
+  }
+  discovery.cancel.disabled = false;
+  discovery.message.className = "form-message error";
+  discovery.message.textContent = error.status === 404 ? "Search expired. Start a new search." : error.message;
+}
+
+async function readDiscovery(search, offset = search.offset, cancel = false) {
+  window.clearTimeout(search.timer);
+  // A page change or cancellation can overtake a poll already in flight.
+  const request = ++search.request;
+  try {
+    if (cancel) await api(search.path, { method: "DELETE" });
+    if (search !== activeDiscovery || request !== search.request) return;
+    const view = await api(`${search.path}?offset=${offset}&limit=${discoveryPageSize}`);
+    if (search !== activeDiscovery || request !== search.request) return;
+    search.offset = offset;
+    renderDiscovery(search, view);
+  } catch (error) {
+    if (request === search.request) discoveryError(search, error);
+  }
+}
+
+async function startDiscovery() {
+  const text = discovery.query.value.trim();
+  clearDiscovery();
+  if (!text) {
+    discovery.message.textContent = "Enter search terms.";
+    return;
+  }
+  const search = { offset: 0, request: 0, running: true };
+  activeDiscovery = search;
+  discovery.message.textContent = "Starting search…";
+  const authorization = state.authorization;
+  try {
+    const view = await api(discoveryEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, scope: discovery.scope.value }),
+    });
+    search.path = `${discoveryEndpoint}/${encodeURIComponent(view.searchId)}`;
+    if (search !== activeDiscovery) {
+      if (view.state === "running" && state.authorization === authorization) {
+        await api(search.path, { method: "DELETE" });
+      }
+      return;
+    }
+    renderDiscovery(search, view);
+  } catch (error) {
+    discoveryError(search, error);
+  }
+}
+
+discovery.form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  startDiscovery();
+});
+discovery.scope.addEventListener("change", () => {
+  if (activeDiscovery) startDiscovery();
+});
+discovery.cancel.addEventListener("click", () => {
+  discovery.cancel.disabled = true;
+  discovery.prev.disabled = discovery.next.disabled = true;
+  readDiscovery(activeDiscovery, activeDiscovery.offset, true);
+});
+discovery.prev.addEventListener("click", () => readDiscovery(activeDiscovery, activeDiscovery.offset - discoveryPageSize));
+discovery.next.addEventListener("click", () => readDiscovery(activeDiscovery, activeDiscovery.offset + discoveryPageSize));
+
 async function refresh() {
   if (!state.authorization) return;
   elements.refresh.disabled = true;
@@ -824,6 +979,10 @@ async function refresh() {
     const allowed = new Set(session.permissions || []);
     const canMonitor = allowed.has(permissions.monitoring);
     const canManageSources = allowed.has(permissions.sources);
+    if (!canManageSources) {
+      clearDiscovery();
+      discovery.form.reset();
+    }
     const canSearchSoulseek = allowed.has(permissions.soulseekSearch);
     const canManageUsers = allowed.has(permissions.users);
     const canManageCatalog = allowed.has(permissions.catalog);
@@ -1023,10 +1182,10 @@ elements.navigation.addEventListener("click", (event) => {
 });
 elements.logout.addEventListener("click", () => {
   window.clearTimeout(state.refreshTimer);
+  showDashboard(false);
   state.authorization = "";
   sessionStorage.removeItem("peerphonic.authorization");
   elements.password.value = "";
-  showDashboard(false);
 });
 
 elements.magnetForm.addEventListener("submit", async (event) => {

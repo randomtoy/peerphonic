@@ -174,6 +174,13 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .search-form { margin-bottom: 4px; padding: 18px; display: grid; grid-template-columns: minmax(220px, 1fr) 120px auto; gap: 10px; align-items: end; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .search-form label { margin: 0; }
 .search-form .button.primary { width: auto; min-width: 92px; }
+#discovery-form { grid-template-columns: minmax(0, 1fr) 145px auto; }
+#discovery-sources { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; }
+#discovery-sources:empty, #discovery-results:empty { display: none; }
+#discovery-sources li { flex: 0 1 auto; overflow-wrap: anywhere; }
+#discovery-sources .failed { color: var(--danger); }
+#discovery-results .source-meta { overflow-wrap: anywhere; }
+#discovery-pages { margin-top: 16px; }
 .search-results { margin-top: 18px; }
 .search-result { grid-template-columns: minmax(0, 1fr) minmax(240px, auto) auto; align-items: start; }
 .search-result .search-add { width: auto; align-self: center; white-space: nowrap; }
@@ -342,6 +349,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
   .import-grid { grid-template-columns: 1fr; }
   .source-row { grid-template-columns: 1fr; }
   .source-actions { justify-content: flex-start; }
+  #discovery-form { grid-template-columns: minmax(0, 1fr) 135px; }
+  #discovery-form .source-actions { grid-column: 1 / -1; flex-wrap: nowrap; }
   .search-form { grid-template-columns: minmax(0, 1fr) 110px; }
   .search-form .button.primary { grid-column: 1 / -1; width: 100%; }
   .search-peer-facts { min-width: 0; }
@@ -379,7 +388,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
   .settings-submit { display: grid; }
   .settings-submit .button.primary { width: 100%; }
   .provider-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-  .search-form { grid-template-columns: 1fr; }
+  #discovery-form, .search-form { grid-template-columns: 1fr; }
   .search-form .button.primary { grid-column: auto; }
   .search-peer-facts { grid-template-columns: 1fr 1fr 1fr; }
   .create-user-panel summary small { display: none; }
