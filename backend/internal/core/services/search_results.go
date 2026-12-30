@@ -15,6 +15,7 @@ import (
 var ErrInvalidSearchOptions = errors.New("invalid search filters or sort order")
 
 type SearchOptions struct {
+	AnchorID      string
 	Offset, Limit int
 	Sort, Order   string
 	Filters       *SearchFilters // nil uses the defaults captured when the session started
@@ -133,6 +134,15 @@ func (v *SearchSnapshot) selectPage(search *CollectionSearch, options SearchOpti
 	slices.SortStableFunc(rows, options.compare)
 	v.Total = len(rows)
 	start := min(options.Offset, v.Total)
+	if options.AnchorID != "" {
+		for i := range rows {
+			if rows[i].collection.ID == options.AnchorID {
+				start = i / options.Limit * options.Limit
+				break
+			}
+		}
+	}
+	v.Offset = start
 	page := rows[start : start+min(options.Limit, v.Total-start)]
 	v.Results = make([]domain.DiscoveredCollection, len(page))
 	if reader != nil {

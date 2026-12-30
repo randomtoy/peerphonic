@@ -186,3 +186,137 @@ func TestSessionCancelStopsActiveAndQueuedSearches(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadMoreOncePerBatchWithStableSelection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		release := make(chan struct{})
+		item := func(id, title string) domain.DiscoveredCollection {
+			return domain.DiscoveredCollection{ID: id, CollectionMetadata: domain.CollectionMetadata{Title: title, ContentKind: domain.ContentAudiobook}, Offers: []domain.SourceOffer{{Title: title}}}
+		}
+		q := domain.CollectionSearchQuery{Scope: domain.SearchAudiobooks, Author: "Автор"}
+		m, actor := sessionsForTest(t, []string{"books", "end"}, func(id string) searchFunc {
+			return func(ctx context.Context, query domain.CollectionSearchQuery, cursor string, limit int) (ports.CollectionSearchPage, error) {
+				calls.Add(1)
+				if query != q || limit != 100 {
+					t.Error("changed original search")
+				}
+				if id == "end" {
+					return ports.CollectionSearchPage{}, nil
+				}
+				switch cursor {
+				case "":
+					return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{item("selected", "Winter")}, NextCursor: "second"}, nil
+				case "second":
+					<-release
+					return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{item("selected", "Winter alternate"), item("new", "Autumn")}, NextCursor: "last"}, nil
+				case "last":
+					return ports.CollectionSearchPage{}, nil
+				default:
+					t.Error("unexpected cursor")
+					return ports.CollectionSearchPage{}, nil
+				}
+			}
+		})
+		start, err := m.Start(t.Context(), actor, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		options := SearchOptions{Sort: "title", Limit: 1, AnchorID: "selected", Filters: &SearchFilters{ContentKind: domain.ContentAudiobook}}
+		first, err := m.Poll(actor, start.ID, options)
+		if err != nil || first.Batch != 1 || first.Offset != 0 || first.Total != 1 || calls.Load() != 2 {
+			t.Fatalf("initial page: %+v %v", first, err)
+		}
+		if _, err = m.LoadMore(domain.User{Username: "other", Role: domain.UserRoleAdmin}, start.ID, 1); !errors.Is(err, ports.ErrNotFound) {
+			t.Fatal("foreign continuation")
+		}
+		second, err := m.LoadMore(actor, start.ID, first.Batch)
+		if err != nil || second.Batch != 2 || second.State != SearchRunning || second.ExpiresAt != first.ExpiresAt {
+			t.Fatalf("continuation: %+v %v", second, err)
+		}
+		synctest.Wait()
+		for _, batch := range []uint64{1, 2} {
+			if _, err = m.LoadMore(actor, start.ID, batch); !errors.Is(err, ErrSearchBatchConflict) {
+				t.Fatal("overlapping continuation")
+			}
+		}
+		partial, err := m.Poll(actor, start.ID, options)
+		if err != nil || partial.Total != 1 || partial.Results[0].ID != "selected" || partial.State != SearchRunning {
+			t.Fatal("lost previous page while waiting")
+		}
+		close(release)
+		synctest.Wait()
+		if _, err = m.LoadMore(actor, start.ID, 1); !errors.Is(err, ErrSearchBatchConflict) {
+			t.Fatal("late duplicate advanced another page")
+		}
+		got, err := m.Poll(actor, start.ID, options)
+		if err != nil || got.Total != 2 || got.Offset != 1 || got.Results[0].ID != "selected" || len(got.Results[0].Offers) != 2 || got.Sources[0].Count != 3 || calls.Load() != 3 {
+			t.Fatalf("updated page: %+v %v", got, err)
+		}
+		if len(first.Results[0].Offers) != 1 {
+			t.Fatal("old snapshot changed")
+		}
+		if _, err = m.LoadMore(actor, start.ID, 2); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if _, err = m.LoadMore(actor, start.ID, 3); !errors.Is(err, ErrSearchBatchConflict) || calls.Load() != 4 {
+			t.Fatal("requested an exhausted source")
+		}
+		time.Sleep(30 * time.Minute)
+		if _, err = m.LoadMore(actor, start.ID, 3); !errors.Is(err, ports.ErrNotFound) {
+			t.Fatal("expired continuation")
+		}
+	})
+}
+
+func TestLoadMoreRetriesTransientFailureAndHonorsCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		m, actor := sessionsForTest(t, []string{"source"}, func(string) searchFunc {
+			return func(ctx context.Context, q domain.CollectionSearchQuery, cursor string, limit int) (ports.CollectionSearchPage, error) {
+				count := calls.Add(1)
+				if count == 1 {
+					return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{{ID: "first", Offers: []domain.SourceOffer{{}}}}, NextCursor: "page2"}, nil
+				}
+				if cursor != "page2" {
+					t.Error("lost cursor")
+				}
+				if count == 2 {
+					return ports.CollectionSearchPage{}, context.DeadlineExceeded
+				}
+				<-ctx.Done()
+				return ports.CollectionSearchPage{}, ctx.Err()
+			}
+		})
+		start, err := m.Start(t.Context(), actor, domain.CollectionSearchQuery{Scope: domain.SearchAllCollections, Text: "Winter"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if _, err = m.LoadMore(actor, start.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		failed, err := m.Poll(actor, start.ID, SearchOptions{Limit: 50})
+		if err != nil || failed.Total != 1 || !failed.Sources[0].HasMore || failed.Sources[0].Failure != "timeout" || calls.Load() != 2 {
+			t.Fatalf("failed page: %+v", failed)
+		}
+		if _, err = m.LoadMore(actor, start.ID, 2); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if _, err = m.Cancel(actor, start.ID); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if _, err = m.LoadMore(actor, start.ID, 3); !errors.Is(err, ErrSearchBatchConflict) {
+			t.Fatal("resumed cancelled session")
+		}
+		last, err := m.Poll(actor, start.ID, SearchOptions{Limit: 50})
+		if err != nil || last.State != SearchCancelled || last.Total != 1 || last.Sources[0].HasMore || calls.Load() != 3 {
+			t.Fatalf("cancel: %+v", last)
+		}
+	})
+}
