@@ -58,6 +58,13 @@ helm template peerphonic deploy/helm/peerphonic \
   >/tmp/peerphonic.yaml
 ```
 
+## Jackett deployment checks
+
+Run `deploy/check-jackett.sh` with Bash, Helm, Docker Compose and jq.
+It checks both Compose configurations and the packaged chart with Jackett
+disabled, enabled and using existing storage. It uses placeholder credentials
+and needs neither a running Docker daemon nor a Kubernetes cluster.
+
 ## Container builds
 
 ```bash

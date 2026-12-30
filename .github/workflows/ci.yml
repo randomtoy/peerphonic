@@ -63,6 +63,8 @@ jobs:
         uses: azure/setup-helm@v5.0.1
         with:
           version: v4.1.1
+      - name: Validate optional Jackett in Compose and packaged chart
+        run: deploy/check-jackett.sh
       - name: Lint chart with bundled slskd
         run: >-
           helm lint --strict deploy/helm/peerphonic

@@ -272,7 +272,7 @@ spec:
             secretName: {{ include "peerphonic.secretName" . }}
             defaultMode: 0440
             items:
-              - key: {{ .Values.auth.keys.jackettApiKey }}
+              - key: {{ .Values.auth.keys.jackettApiKey | quote }}
                 path: jackett-api-key
         - name: jackett-config
           persistentVolumeClaim:

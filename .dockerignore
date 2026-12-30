@@ -1,0 +1,12 @@
+.git
+**/.env
+**/.env.*
+**/*.auth.key
+**/*.db
+**/*.db-shm
+**/*.db-wal
+backend/peerphonic
+backend/peerphonic.json
+backend/cache
+backend/torrents
+deploy/data
