@@ -13,6 +13,7 @@ import (
 const ManagedJackettID = "managed-jackett"
 
 type ManagedJackett struct {
+	Admin          ports.RuTrackerAdmin
 	URL            string
 	TimeoutSeconds int
 	Key            func() (string, error)

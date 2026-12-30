@@ -157,8 +157,8 @@ func (c *Client) checkIndexer(ctx context.Context, conn ports.DiscoveryConnectio
 		item.Capabilities = parseCapabilities(result.data)
 		if item.Capabilities == nil {
 			item.State = ports.DiscoveryInvalidResponse
-		} else if managed && id != "all" {
-			item.Tracker = c.testTracker(ctx, conn.URL, id)
+		} else if managed && id != "all" && c.testTracker != nil {
+			item.Tracker = c.testTracker(ctx, id)
 		}
 	}
 	return item, result.reached

@@ -11,6 +11,7 @@ import (
 
 	authadapter "github.com/randomtoy/peerphonic/backend/internal/adapters/auth"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/blob/filesystem"
+	"github.com/randomtoy/peerphonic/backend/internal/adapters/discovery/jackett"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/discovery/torznab"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/metadata"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/providers/local"
@@ -266,12 +267,16 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	mux.Handle("/api/v1/ready", peerphonic.NewReadinessHandler(catalog))
 	mux.Handle("/api/v1/metrics", peerphonic.NewMetricsHandler(httpMetrics, userService))
 	var managedJackett *services.ManagedJackett
+	var trackerTest func(context.Context, string) ports.DiscoveryState
 	if cfg.JackettEnabled {
+		admin := jackett.New(cfg.JackettURL)
+		trackerTest = admin.Test
 		managedJackett = &services.ManagedJackett{
-			URL: cfg.JackettURL, TimeoutSeconds: cfg.JackettTimeoutSeconds, Key: cfg.JackettKey,
+			Admin: admin,
+			URL:   cfg.JackettURL, TimeoutSeconds: cfg.JackettTimeoutSeconds, Key: cfg.JackettKey,
 		}
 	}
-	discoveryClient := torznab.New()
+	discoveryClient := torznab.NewWithTrackerTest(trackerTest)
 	discoveryChecks := services.NewDiscoveryChecks(ctx, discoveryClient)
 	discoverySettings := services.NewDiscoverySettingsService(catalog, credentialCodec, managedJackett, discoveryChecks)
 	newCollectionSearch := func(actor domain.User, query domain.CollectionSearchQuery) (*services.CollectionSearch, error) {

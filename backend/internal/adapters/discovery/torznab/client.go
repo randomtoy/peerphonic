@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,14 +16,21 @@ import (
 const maxResponse = 2 << 20
 
 type Client struct {
-	http       *http.Client
-	mu         sync.Mutex
-	retryAfter map[string]time.Time
+	testTracker func(context.Context, string) ports.DiscoveryState
+	http        *http.Client
+	mu          sync.Mutex
+	retryAfter  map[string]time.Time
 }
 
 func New() *Client {
+	return NewWithTrackerTest(nil)
+}
+
+// NewWithTrackerTest enables an additional check for the managed connection
+// only. The callback has a fixed destination independent of Torznab URLs.
+func NewWithTrackerTest(test func(context.Context, string) ports.DiscoveryState) *Client {
 	// Even a same-host redirect can send a key to another application.
-	return &Client{http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	return &Client{testTracker: test, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}}
 }
@@ -113,13 +119,4 @@ func (c *Client) torznab(ctx context.Context, endpoint, key, operation string) r
 		params.Set("configured", "true")
 	}
 	return c.request(ctx, http.MethodGet, endpoint, params)
-}
-
-func (c *Client) testTracker(ctx context.Context, base, id string) ports.DiscoveryState {
-	// The private Jackett administration endpoint confirms a test with 204.
-	result := c.request(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/api/v2.0/indexers/"+id+"/test", nil)
-	if result.state == ports.DiscoveryDenied || (result.state == ports.DiscoveryAvailable && result.data != nil) {
-		return ports.DiscoveryUnknown
-	}
-	return result.state
 }

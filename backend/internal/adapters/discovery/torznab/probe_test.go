@@ -10,13 +10,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/randomtoy/peerphonic/backend/internal/adapters/discovery/jackett"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 )
 
 func TestManagedJackettSeparatesServerAuthorizationAndTracker(t *testing.T) {
 	const key = "test+key&value"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/UI/Login" {
+			http.SetCookie(w, &http.Cookie{Name: "Jackett", Value: "private"})
+			w.WriteHeader(302)
+			return
+		}
 		if r.Method == http.MethodPost {
+			if cookie, err := r.Cookie("Jackett"); err != nil || cookie.Value != "private" {
+				t.Error("missing sidecar session")
+			}
 			if r.URL.RawQuery != "" {
 				t.Error("Torznab key on admin request")
 			}
@@ -48,13 +57,14 @@ func TestManagedJackettSeparatesServerAuthorizationAndTracker(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := ports.DiscoveryConnection{ID: "managed", Provider: "jackett", URL: srv.URL, TimeoutSeconds: 2}
-	got := New().Check(context.Background(), conn, key, true)
+	client := NewWithTrackerTest(jackett.New(srv.URL).Test)
+	got := client.Check(context.Background(), conn, key, true)
 	if got.Server != ports.DiscoveryAvailable || got.Authorization != ports.DiscoveryAvailable || len(got.Indexers) != 2 ||
 		got.Indexers[0].Tracker != ports.DiscoveryAvailable || got.Indexers[1].Tracker != ports.DiscoveryUnavailable ||
 		got.Indexers[1].Capabilities == nil {
 		t.Fatalf("managed status: %+v", got)
 	}
-	got = New().Check(context.Background(), conn, "wrong", true)
+	got = client.Check(context.Background(), conn, "wrong", true)
 	if got.Server != ports.DiscoveryAvailable || got.Authorization != ports.DiscoveryDenied {
 		t.Fatalf("XML error: %+v", got)
 	}
@@ -81,7 +91,10 @@ func TestProwlarrIndexerStatusesAreIndependent(t *testing.T) {
 	defer srv.Close()
 	conn := ports.DiscoveryConnection{ID: "external", Provider: "prowlarr", URL: srv.URL + "/proxy/1/api", TimeoutSeconds: 2,
 		Indexers: []ports.IndexerSelection{{ID: "1"}, {ID: "2"}, {ID: "3"}, {ID: "4"}, {ID: "../5"}}}
-	got := New().Check(context.Background(), conn, "secret", false)
+	got := NewWithTrackerTest(func(context.Context, string) ports.DiscoveryState {
+		t.Error("external server used private tracker test")
+		return ports.DiscoveryUnknown
+	}).Check(context.Background(), conn, "secret", false)
 	if got.Server != ports.DiscoveryAvailable || got.Authorization != ports.DiscoveryUnknown || len(got.Indexers) != 5 {
 		t.Fatalf("status: %+v", got)
 	}
