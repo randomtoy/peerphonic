@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	torrentclient "github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 )
 
 // FetchMagnetMetadata resolves a magnet into a portable .torrent payload. It
@@ -37,14 +39,18 @@ func (p *Provider) FetchMagnetMetadata(ctx context.Context, uri string) ([]byte,
 		return nil, fmt.Errorf("add magnet: %w", err)
 	}
 	defer torrent.Drop()
+	return waitMagnetMetadata(ctx, torrent, magnet.InfoHash)
+}
+
+func waitMagnetMetadata(ctx context.Context, torrent *torrentclient.Torrent, expected metainfo.Hash) ([]byte, error) {
 	select {
 	case <-torrent.GotInfo():
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	metadata := torrent.Metainfo()
-	if metadata.HashInfoBytes().HexString() != infoHash {
-		return nil, fmt.Errorf("fetched torrent metadata hash does not match magnet")
+	if metadata.HashInfoBytes() != expected {
+		return nil, ports.ErrMetadataMismatch
 	}
 	var contents bytes.Buffer
 	if err := metadata.Write(&contents); err != nil {

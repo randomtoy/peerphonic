@@ -912,6 +912,20 @@ func TestStreamingProviderReadsPersistedTorrentFileAndArtwork(t *testing.T) {
 		transfers[0].TotalBytes != info.TotalLength() || transfers[0].ActiveStreams != 1 {
 		t.Fatalf("Transfers() while open = %#v, %v", transfers, err)
 	}
+	// Cancel a metadata-only lookup of the exact hash while this stream is open.
+	previewCtx, cancelPreview := context.WithCancel(ctx)
+	metadataFile := filepath.Join(metadataRoot, catalog.InfoHash+".torrent")
+	if err := os.Rename(metadataFile, metadataFile+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	_, done := startPreview(t, previewCtx, NewPreviewer(provider), metainfo.NewHashFromHex(catalog.InfoHash))
+	cancelPreview()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel preview: %v", err)
+	}
+	if err := os.Rename(metadataFile+".saved", metadataFile); err != nil {
+		t.Fatal(err)
+	}
 	streamed, err := io.ReadAll(resolved.Content)
 	resolved.Content.Close()
 	if err != nil || !bytes.Equal(streamed, media) {

@@ -10,6 +10,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/randomtoy/peerphonic/backend/internal/audioformat"
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
+	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 )
 
 type Catalog struct {
@@ -85,7 +86,7 @@ func ParseCatalog(reader io.Reader) (ParsedCatalog, error) {
 func parseFiles(info metainfo.Info) ([]ParsedFile, int64, error) {
 	root := strings.TrimSpace(info.BestName())
 	if !validPathComponent(root) {
-		return nil, 0, fmt.Errorf("invalid torrent name %q", root)
+		return nil, 0, fmt.Errorf("%w: invalid torrent name %q", ports.ErrUnsafeMetadataPath, root)
 	}
 	if info.HasV2() && info.PieceLength <= 0 {
 		return nil, 0, fmt.Errorf("invalid torrent piece length %d", info.PieceLength)
@@ -102,7 +103,7 @@ func parseFiles(info metainfo.Info) ([]ParsedFile, int64, error) {
 		for _, part := range components {
 			part = strings.TrimSpace(part)
 			if !validPathComponent(part) {
-				return nil, 0, fmt.Errorf("torrent contains unsafe path component %q", part)
+				return nil, 0, fmt.Errorf("%w: invalid component %q", ports.ErrUnsafeMetadataPath, part)
 			}
 			parts = append(parts, part)
 		}
