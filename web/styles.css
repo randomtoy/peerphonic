@@ -192,7 +192,17 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 #discovery-sources li { flex: 0 1 auto; overflow-wrap: anywhere; }
 #discovery-sources .failed { color: var(--danger); }
 #discovery-results .source-meta { overflow-wrap: anywhere; }
-#discovery-pages { margin-top: 16px; }
+#discovery-pages { margin-top: 16px; align-items: center; }
+#discovery-more { width: auto; }
+.discovery-result { display: block; }
+.discovery-result[open] { border-color: var(--accent); }
+.discovery-result summary { cursor: pointer; }
+.discovery-result summary::marker { color: var(--muted); }
+.discovery-result .status { margin-right: 10px; }
+.discovery-result strong { font-size: 13px; overflow-wrap: anywhere; }
+.discovery-result .source-meta { font-size: 11px; }
+.discovery-offers { margin: 14px 0 0; padding: 0; list-style: none; }
+.discovery-offers li { padding: 12px 0 0; margin-top: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: 12px; }
 .search-results { margin-top: 18px; }
 .search-result { grid-template-columns: minmax(0, 1fr) minmax(240px, auto) auto; align-items: start; }
 .search-result .search-add { width: auto; align-self: center; white-space: nowrap; }
@@ -360,6 +370,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
   .provider-facts { padding-top: 16px; border-top: 1px solid var(--line); }
   .import-grid { grid-template-columns: 1fr; }
   .source-row { grid-template-columns: 1fr; }
+  #discovery-more { flex-grow: 1; }
   .source-actions { justify-content: flex-start; }
   #discovery-form { grid-template-columns: minmax(0, 1fr) 135px; }
   #discovery-form .source-actions { grid-column: 1 / -1; flex-wrap: nowrap; }

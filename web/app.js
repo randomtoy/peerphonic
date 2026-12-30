@@ -840,6 +840,8 @@ const discovery = {
   pages: document.querySelector("#discovery-pages"),
   prev: document.querySelector("#discovery-prev"),
   next: document.querySelector("#discovery-next"),
+  more: document.querySelector("#discovery-more"),
+  range: document.querySelector("#discovery-range"),
 };
 const discoveryEndpoint = "/api/v1/discovery/searches";
 const discoveryPageSize = 50;
@@ -925,6 +927,7 @@ function applyDiscoveryFilters() {
 }
 
 function renderDiscovery(search, view) {
+  search.batch = view.batch;
   search.running = view.state === "running";
   search.expiresAt = Date.parse(view.expiresAt);
   discovery.controls.hidden = !view.sources.length;
@@ -936,10 +939,10 @@ function renderDiscovery(search, view) {
   discovery.count.textContent = `${view.total} result${view.total === 1 ? "" : "s"}`;
   const emptyMessage = view.sources.some((source) => source.count) ? "No results match the filters." : "No results found.";
   const messages = {
-    running: "Searching…",
+    running: view.batch > 1 ? "Loading more results…" : "Searching…",
     cancelled: "Search cancelled.",
     completed: view.total ? "Search complete." : emptyMessage,
-    failed: "All indexers failed.",
+    failed: view.batch > 1 ? "Could not load more results." : "All indexers failed.",
   };
   discovery.message.classList.toggle("error", view.state === "failed");
   discovery.message.textContent = view.sources.length ? messages[view.state] : "No indexers configured. Connect Jackett or Prowlarr to search.";
@@ -960,24 +963,40 @@ function renderDiscovery(search, view) {
     return item;
   }));
   const kinds = { music: "Music", audiobook: "Audiobook", unknown: "Unknown" };
+  const focused = discovery.results.querySelector("summary:focus")?.parentElement.dataset.id;
   discovery.results.innerHTML = view.results.map((result) => {
     const offers = result.offers.map((offer) => {
       const size = offer.sizeBytes == null ? "" : formatBytes(offer.sizeBytes, true);
       const label = offer.indexerName || [connections.get(offer.connectionId), offer.indexerId].filter(Boolean).join(" / ");
       const seeders = offer.seeders == null ? "" : `${offer.seeders} seeder${offer.seeders === 1 ? "" : "s"}`;
       const date = offer.publishedAt ? new Date(offer.publishedAt).toLocaleDateString() : "";
-      return [label, offer.format?.toUpperCase(), size, seeders, offer.freeleech && "Freeleech", date].filter(Boolean).join(" · ");
+      const facts = [offer.format?.toUpperCase(), size, seeders, offer.freeleech && "Freeleech", date].filter(Boolean);
+      return { label, title: offer.title, facts: facts.join(" · ") };
     });
     const collection = result.collectionKind === "unknown" ? "" : result.collectionKind.replaceAll("_", " ");
-    const details = [collection, result.artist || result.author, result.series, result.year, ...offers].filter(Boolean);
-    return `<article class="source-row"><div class="source-copy">
-      <h3>${escapeHTML(result.title)}</h3>
-      <p class="source-meta">${details.map((detail) => `<span>${escapeHTML(detail)}</span>`).join("")}</p>
-    </div><span class="status">${kinds[result.contentKind] || "Unknown"}</span></article>`;
+    const summary = offers.length === 1 ? [offers[0].label, offers[0].facts] : [`${offers.length} offers`];
+    const details = [collection, result.artist || result.author, result.series, result.year, ...summary].filter(Boolean);
+    const id = encodeURIComponent(result.id);
+    return `<details class="source-row discovery-result" name="discovery-selection" data-id="${id}" ${search.selected === result.id ? "open" : ""}>
+      <summary><span class="status">${kinds[result.contentKind] || "Unknown"}</span> <strong>${escapeHTML(result.title)}</strong>
+        <span class="source-meta">${details.map((detail) => `<span>${escapeHTML(detail)}</span>`).join("")}</span>
+      </summary>
+      <ul class="discovery-offers">${offers.map((offer) => `<li><strong>${escapeHTML(offer.label)}</strong> · ${escapeHTML(offer.title)}
+        <span class="source-meta">${escapeHTML(offer.facts)}</span></li>`).join("")}</ul>
+    </details>`;
   }).join("");
-  discovery.pages.hidden = view.total <= discoveryPageSize;
-  discovery.prev.disabled = search.offset === 0;
-  discovery.next.disabled = search.offset + discoveryPageSize >= view.total;
+  if (focused) {
+    const card = Array.from(discovery.results.children).find((item) => item.dataset.id === focused);
+    card?.querySelector("summary").focus({ preventScroll: true });
+  }
+  const multiplePages = view.total > discoveryPageSize;
+  discovery.more.hidden = search.running || !view.sources.some((source) => source.hasMore);
+  discovery.more.disabled = false;
+  discovery.pages.hidden = !multiplePages && discovery.more.hidden;
+  discovery.prev.hidden = discovery.next.hidden = discovery.range.hidden = !multiplePages;
+  discovery.range.textContent = `${view.offset + 1}–${view.offset + view.results.length} of ${view.total}`;
+  discovery.prev.disabled = view.offset === 0;
+  discovery.next.disabled = view.offset + discoveryPageSize >= view.total;
   if (search.running) search.timer = window.setTimeout(() => readDiscovery(search), 1000);
 }
 
@@ -990,12 +1009,16 @@ function discoveryError(search, error) {
     search.running = false;
     clearDiscovery();
   }
-  discovery.cancel.disabled = false;
+  discovery.cancel.disabled = discovery.more.disabled = false;
   discovery.message.className = "form-message error";
   discovery.message.textContent = error.status === 404 ? "Search expired. Start a new search." : error.message;
 }
 
 async function readDiscovery(search, offset = search.offset, cancel = false) {
+  if (search.loadingMore) {
+    search.offset = offset;
+    return;
+  }
   window.clearTimeout(search.timer);
   // A page change or cancellation can overtake a poll already in flight.
   const request = ++search.request;
@@ -1006,15 +1029,53 @@ async function readDiscovery(search, offset = search.offset, cancel = false) {
     if (!params.size) params.set("defaults", "false");
     params.set("sort", discovery.sort.value);
     params.set("order", discovery.order.value);
+    const anchor = search.selected;
+    if (anchor) params.set("anchorId", anchor);
     params.set("offset", offset);
     params.set("limit", discoveryPageSize);
     const view = await api(`${search.path}?${params}`);
     if (search !== activeDiscovery || request !== search.request) return;
-    search.offset = offset;
+    if (search.selected !== anchor) return readDiscovery(search, offset);
+    if (view.total && !view.results.length && offset >= view.total) {
+      return readDiscovery(search, Math.floor((view.total - 1) / discoveryPageSize) * discoveryPageSize);
+    }
+    search.offset = view.offset;
     renderDiscovery(search, view);
   } catch (error) {
     if (request === search.request) discoveryError(search, error);
   }
+}
+
+async function loadMoreDiscovery(search) {
+  if (search.running || search.loadingMore) return;
+  const authorization = state.authorization;
+  search.loadingMore = true;
+  discovery.more.disabled = true;
+  discovery.message.textContent = "Loading more results…";
+  // Discard any outstanding page read. Keep the current cards until the
+  // next GET returns the complete, filtered snapshot.
+  search.request++;
+  try {
+    await api(`${search.path}/more`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ batch: search.batch }),
+    });
+    search.running = true;
+    if (search !== activeDiscovery) {
+      if (state.authorization === authorization) await api(search.path, { method: "DELETE" });
+      return;
+    }
+  } catch (error) {
+    // Another client may already have advanced this session.
+    if (error.status !== 409) {
+      discoveryError(search, error);
+      return;
+    }
+  } finally {
+    search.loadingMore = false;
+  }
+  if (search === activeDiscovery) readDiscovery(search);
 }
 
 async function startDiscovery() {
@@ -1075,8 +1136,21 @@ discovery.cancel.addEventListener("click", () => {
   discovery.prev.disabled = discovery.next.disabled = true;
   readDiscovery(activeDiscovery, activeDiscovery.offset, true);
 });
-discovery.prev.addEventListener("click", () => readDiscovery(activeDiscovery, activeDiscovery.offset - discoveryPageSize));
-discovery.next.addEventListener("click", () => readDiscovery(activeDiscovery, activeDiscovery.offset + discoveryPageSize));
+discovery.results.addEventListener("toggle", (event) => {
+  if (!activeDiscovery || !event.target.matches(".discovery-result")) return;
+  const id = decodeURIComponent(event.target.dataset.id);
+  if (event.target.open) activeDiscovery.selected = id;
+  else if (activeDiscovery.selected === id) activeDiscovery.selected = "";
+}, true);
+discovery.more.addEventListener("click", (event) => {
+  if (event.detail <= 1) loadMoreDiscovery(activeDiscovery);
+});
+function changeDiscoveryPage(direction) {
+  activeDiscovery.selected = "";
+  readDiscovery(activeDiscovery, activeDiscovery.offset + direction * discoveryPageSize);
+}
+discovery.prev.addEventListener("click", () => changeDiscoveryPage(-1));
+discovery.next.addEventListener("click", () => changeDiscoveryPage(1));
 
 async function refresh() {
   if (!state.authorization) return;

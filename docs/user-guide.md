@@ -76,10 +76,22 @@ keeps the results already received. **Previous** and **Next** browse these
 results without sending new queries to indexers. Searching alone does not
 add anything to the library.
 
+Choose **Load more** to request another batch from indexers with more
+listings. The dashboard keeps the current scope, filters and sort order.
+While a batch is loading, you can still review earlier results. If a request
+times out, **Load more** can retry that indexer's unfinished page.
+
+Open a result to compare its offers. Listings with the same info hash share
+one card. Each offer keeps its own seeder count. The highest count among
+matching offers determines its position when sorting by seeders. The open
+card stays selected as results arrive or the sort order changes, even if
+it moves to a different page.
+
 Use **Filters** to narrow the current results by content type, collection,
 indexer, format, size, year, author, series, seeders or freeleech. Enter
 multiple formats separated by commas to match any of them. **Apply filters**
-returns to the first page. **Clear filters** also removes the saved defaults
+shows the page containing the open result when it still matches, or the
+first page otherwise. **Clear filters** also removes the saved defaults
 for this search. The next search starts with the server defaults again.
 
 **Sort by** and **Order** apply to all received results. Relevance is the
