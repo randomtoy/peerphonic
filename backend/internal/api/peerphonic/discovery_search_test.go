@@ -32,20 +32,22 @@ func TestDiscoverySearchRejectsInvalidOptions(t *testing.T) {
 	}
 }
 
-func TestDiscoveryConfirmationRequiresSourceManagement(t *testing.T) {
+func TestDiscoverySelectionRequiresSourceManagement(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterDiscoverySearches(mux, nil, userAuthenticatorStub{user: domain.User{Username: "viewer"}})
-	for _, authenticated := range []bool{false, true} {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/discovery/searches/unknown/confirm", nil)
-		want := http.StatusUnauthorized
-		if authenticated {
-			req.SetBasicAuth("viewer", "password")
-			want = http.StatusForbidden
-		}
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
-		if rec.Code != want || rec.Header().Get("Cache-Control") != "no-store" {
-			t.Fatalf("got %d, want %d with no-store", rec.Code, want)
+	for _, action := range []string{"confirm", "import"} {
+		for _, authenticated := range []bool{false, true} {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/discovery/searches/unknown/"+action, nil)
+			want := http.StatusUnauthorized
+			if authenticated {
+				req.SetBasicAuth("viewer", "password")
+				want = http.StatusForbidden
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != want || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("got %d, want %d with no-store", rec.Code, want)
+			}
 		}
 	}
 }

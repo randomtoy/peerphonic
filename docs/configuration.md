@@ -307,6 +307,32 @@ be retried with the same IDs while the session is valid. Success returns
 `confirmed: true` and the selected type. Confirmation is held in the search
 session only and does not start an import.
 
+#### Import a confirmed offer
+
+Send `POST /api/v1/discovery/searches/{searchId}/import` as the search owner
+with `sources.manage`. Only the three IDs from confirmation are accepted.
+
+```json
+{"resultId":"RESULT_ID","offerId":"OFFER_ID","previewId":"PREVIEW_ID"}
+```
+
+The server checks the current settings version and imports the verified
+metadata from the session. It does not retrieve the offer again. HTTP 201
+returns `import.sourceId`, `import.tracks` and `import.state` after the scan.
+HTTP 409 indicates a stale or unconfirmed selection, a settings change or a
+busy scanner. A busy scanner can leave saved metadata awaiting a scan.
+
+A completed magnet preview normally supplies the same bytes as a torrent
+file. If a confirmed magnet has only its reference and review digest left,
+the URI importer retrieves metadata in isolation and verifies the digest
+before saving it. HTTP 202 includes `import.jobId` for tracking via
+`GET /api/v1/imports`. A magnet awaiting its first preview cannot be imported
+through this endpoint.
+
+The confirmed type is stored in a `.kind` file next to the torrent metadata
+and returned as `contentKind` by `GET /api/v1/torrents`. Manual uploads and
+magnet submissions remain available and do not reset an existing type.
+
 ## Soulseek and slskd
 
 | JSON field | Environment | CLI | Default |

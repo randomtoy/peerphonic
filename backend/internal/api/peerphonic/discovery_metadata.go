@@ -9,6 +9,7 @@ import (
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 	"github.com/randomtoy/peerphonic/backend/internal/core/services"
+	"github.com/randomtoy/peerphonic/backend/internal/scanner"
 )
 
 func discoveryMetadataHandler(searches *services.SearchSessions, authenticator ports.Authenticator, preview bool) http.HandlerFunc {
@@ -45,45 +46,70 @@ func discoveryMetadataHandler(searches *services.SearchSessions, authenticator p
 		} else {
 			receipt, err = searches.PrepareMetadata(r.Context(), actor, id, input.ResultID, input.OfferID)
 		}
-		writeMetadataReceipt(w, receipt, err)
+		writeMetadataReceipt(w, receipt, err, false)
 	}
 }
 
-func discoveryConfirmationHandler(searches *services.SearchSessions, authenticator ports.Authenticator) http.HandlerFunc {
+func discoverySelectionHandler(searches *services.SearchSessions, authenticator ports.Authenticator, importing bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		actor, ok := requirePermission(w, r, authenticator, domain.PermissionSourcesManage)
 		if !ok {
 			return
 		}
+		type selection struct {
+			ResultID  string `json:"resultId"`
+			OfferID   string `json:"offerId"`
+			PreviewID string `json:"previewId"`
+		}
 		var input struct {
-			ResultID    string             `json:"resultId"`
-			OfferID     string             `json:"offerId"`
-			PreviewID   string             `json:"previewId"`
+			selection
 			ContentKind domain.ContentKind `json:"contentKind"`
 		}
-		if !decodeJSONRequest(w, r, 1024, &input) {
+		var body any = &input
+		if importing {
+			body = &input.selection
+		}
+		if !decodeJSONRequest(w, r, 1024, body) {
 			return
 		}
 		if r.URL.RawQuery != "" || strings.TrimSpace(input.ResultID) == "" || strings.TrimSpace(input.OfferID) == "" || strings.TrimSpace(input.PreviewID) == "" {
 			http.Error(w, "resultId, offerId and previewId are required", http.StatusBadRequest)
 			return
 		}
-		receipt, err := searches.ConfirmPreview(r.Context(), actor, r.PathValue("searchId"), input.ResultID, input.OfferID, input.PreviewID, input.ContentKind)
-		writeMetadataReceipt(w, receipt, err)
+		var receipt services.MetadataReceipt
+		var err error
+		id := r.PathValue("searchId")
+		if importing {
+			receipt, err = searches.ImportPreview(r.Context(), actor, id, input.ResultID, input.OfferID, input.PreviewID)
+		} else {
+			receipt, err = searches.ConfirmPreview(r.Context(), actor, id, input.ResultID, input.OfferID, input.PreviewID, input.ContentKind)
+		}
+		writeMetadataReceipt(w, receipt, err, importing)
 	}
 }
 
-func writeMetadataReceipt(w http.ResponseWriter, receipt services.MetadataReceipt, err error) {
+func writeMetadataReceipt(w http.ResponseWriter, receipt services.MetadataReceipt, err error, importing bool) {
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, receipt)
+		status := http.StatusOK
+		if receipt.Import != nil {
+			status = http.StatusCreated
+			if receipt.Import.JobID != "" {
+				status = http.StatusAccepted
+			}
+		}
+		writeJSON(w, status, receipt)
 	case errors.Is(err, ports.ErrNotFound):
 		http.Error(w, "search result or offer not found", http.StatusNotFound)
 	case errors.Is(err, ports.ErrForbidden):
 		http.Error(w, "operation is not permitted", http.StatusForbidden)
 	case errors.Is(err, ports.ErrDiscoverySettingsConflict):
 		http.Error(w, "discovery settings changed, repeat the search", http.StatusConflict)
+	case errors.Is(err, services.ErrPreviewUnconfirmed):
+		http.Error(w, "confirm the preview before importing", http.StatusConflict)
+	case errors.Is(err, scanner.ErrScanInProgress):
+		http.Error(w, "metadata saved, library scan is already in progress", http.StatusConflict)
 	case errors.Is(err, services.ErrStalePreview):
 		http.Error(w, "selection expired or replaced, preview the offer again", http.StatusConflict)
 	case errors.Is(err, services.ErrPreviewChanged):
@@ -114,6 +140,8 @@ func writeMetadataReceipt(w http.ResponseWriter, receipt services.MetadataReceip
 		http.Error(w, "indexer rate limit reached", http.StatusTooManyRequests)
 	case errors.Is(err, ports.SearchError{State: ports.DiscoveryDenied}):
 		http.Error(w, "indexer denied the metadata request", http.StatusBadGateway)
+	case importing:
+		http.Error(w, "could not import the reviewed offer", http.StatusInternalServerError)
 	default:
 		http.Error(w, "could not retrieve metadata", http.StatusBadGateway)
 	}

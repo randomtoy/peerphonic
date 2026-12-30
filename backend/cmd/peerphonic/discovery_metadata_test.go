@@ -118,6 +118,7 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		return fmt.Sprintf(`{"resultId":%q,"offerId":%q}`, view.Results[item].ID, result.Offers[0].OfferID)
 	}
 	confirm := path + "/confirm"
+	submit := path + "/import"
 	preview := path + "/preview"
 	path += "/metadata"
 	request("POST", path, `{"resultId":"a","offerId":"b","url":"http://elsewhere.invalid/"}`, 400)
@@ -147,6 +148,13 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		return strings.TrimSuffix(payload(0, 0), "}") + fmt.Sprintf(`,"previewId":%q,"contentKind":"music"}`, previewID)
 	}
 	first := confirmation(receipt.PreviewID)
+	importBody := func(previewID string) string {
+		return strings.TrimSuffix(payload(0, 0), "}") + fmt.Sprintf(`,"previewId":%q}`, previewID)
+	}
+	request("POST", submit, first, 400)
+	request("POST", submit, importBody(receipt.PreviewID), 409)
+	request("POST", submit, payload(0, 0), 400)
+	request("POST", submit+"?url=other", importBody(receipt.PreviewID), 400)
 	request("POST", confirm, payload(0, 0), 400)
 	request("POST", confirm+"?url=other", first, 400)
 	request("POST", confirm, strings.TrimSuffix(first, "}")+`,"url":"http://elsewhere.invalid/"}`, 400)
@@ -206,11 +214,6 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 		t.Fatal("missing magnet indication")
 	}
 	request("POST", confirm, updated, 409)
-	request("PUT", settings, `{"version":1,"connections":[]}`, 200)
-	request("POST", preview, consent, 409)
-	request("POST", confirm, updated, 409)
-	request("POST", path, payload(1, 1), 409)
-	request("POST", path, payload(0, 0), 409)
 	if downloads.Load() != 4 {
 		t.Fatal("unexpected repeat download")
 	}
@@ -230,4 +233,38 @@ func TestDiscoveryMetadataAPI(t *testing.T) {
 	if tracks, err := app.catalog.TracksByAlbum(t.Context(), track.AlbumID); err != nil || len(tracks) != 1 || tracks[0].ID != track.ID || tracks[0].Title != "A" {
 		t.Fatal("preview changed library tracks")
 	}
+
+	// Select the modified file, then change the upstream again. Import must
+	// use the reviewed bytes without a third download or a new type choice.
+	receipt = services.MetadataReceipt{}
+	if err := json.Unmarshal([]byte(request("POST", preview, payload(0, 0), 200)), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	body := importBody(receipt.PreviewID)
+	request("POST", confirm, strings.Replace(confirmation(receipt.PreviewID), "music", "audiobook", 1), 200)
+	changed.Store(false)
+	request("POST", submit, confirmation(receipt.PreviewID), 400)
+	request("POST", submit, importBody(confirmed.PreviewID), 409)
+	var imported services.MetadataReceipt
+	if err := json.Unmarshal([]byte(request("POST", submit, body, 201)), &imported); err != nil ||
+		imported.Import == nil || imported.Import.Tracks != 1 || imported.Import.SourceID == "" ||
+		imported.Import.State != domain.SourceImportStateReady || imported.ContentKind != domain.ContentAudiobook || downloads.Load() != 6 {
+		t.Fatalf("unexpected import: %+v, %v", imported, err)
+	}
+	stored, err := os.ReadFile(filepath.Join(cfg.TorrentDir, imported.Import.SourceID+".torrent"))
+	if err != nil || string(stored) != strings.Replace(torrent, "01 a.flac", "01 b.flac", 1) {
+		t.Fatal("stored metadata differs from confirmed preview")
+	}
+	if tracks, err := app.catalog.TracksByAlbum(t.Context(), track.AlbumID); err != nil || len(tracks) != 1 || tracks[0].Title != "b" {
+		t.Fatalf("import did not scan reviewed files: %+v %v", tracks, err)
+	}
+	if sources, err := app.torrentProvider.ManagedSources(t.Context()); err != nil || len(sources) != 1 || sources[0].ContentKind != domain.ContentAudiobook || sources[0].Attached {
+		t.Fatalf("source classification or unexpected download: %+v %v", sources, err)
+	}
+	request("PUT", settings, `{"version":1,"connections":[]}`, 200)
+	request("POST", preview, consent, 409)
+	request("POST", confirm, updated, 409)
+	request("POST", path, payload(1, 1), 409)
+	request("POST", path, payload(0, 0), 409)
+	request("POST", submit, body, 409)
 }
