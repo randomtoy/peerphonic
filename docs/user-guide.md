@@ -125,8 +125,10 @@ comfortable sharing your server's IP address with peers. **Cancel** or Esc
 ends the wait. If no peers respond within 45 seconds, retry or choose a
 torrent file. Preview leaves the library and media cache unchanged.
 
-After reviewing the files, select **Confirm selection**. If the indexer
-could not classify the offer, choose **Music** or **Audiobook** first.
+Check the total size, audio track count and file list before choosing
+**Confirm selection**. Close the preview or press Esc to leave without
+importing. If the indexer could not classify the offer, choose **Music** or
+**Audiobook** first.
 If the metadata changed, select **Preview again** and check the new contents.
 Select **Import to library** to save the confirmed metadata and scan all
 supported tracks. Opening another preview before importing replaces the
@@ -138,15 +140,22 @@ before playback requests audio. An imported source may have no available
 peers.
 
 If the scanner is busy, Peerphonic saves the metadata and retries the scan
-automatically. Follow progress under **Sources → Recent imports**. Pending
-scans resume after a restart. If the connection drops while importing,
-you can select **Import to library** again in the same preview. Peerphonic
-returns the original result without starting a second import.
+automatically. Wait in the preview or follow **Sources → Recent imports**
+after closing it. Pending scans resume after a restart. **Check status**
+reconnects to an ongoing job after an interruption. If the connection drops
+while submitting the import, select **Import to library** again in the same
+preview. Peerphonic returns the original result without starting a second
+import.
 
 **In catalog** means that every supported audio file was registered. A scan
 warning can mean that tags could not be read and the track still uses its
-filename. **Failed** shows the reason for the failure. If a scan failed,
-fix the reported issue and select **Scan now** to check the saved file again.
+filename. Choose **Open source** in the preview or in **Recent imports**
+to highlight the imported torrent, where you can pause it or pin the cache.
+
+**Failed** shows the reason for the failure. After fixing the issue, use
+**Retry scan** to recheck the saved metadata. If the file is missing or
+changed, restore it or preview the offer again. **Retry metadata fetch**
+asks before contacting peers again. Peers can see the server's IP address.
 
 Use **Filters** to narrow the current results by content type, collection,
 indexer, format, size, year, author, series, seeders or freeleech. Enter

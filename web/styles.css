@@ -366,6 +366,10 @@ ol.preview-list li { grid-template-columns: 2em minmax(0, 1fr) auto; }
 .source-row { border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
 
 .source-list { display: grid; gap: 8px; }
+#import-action-message:empty { display: none; }
+#import-action-message { margin-bottom: 12px; }
+#imports .source-actions { align-items: center; gap: 12px; }
+#sources .source-row:focus { outline: 2px solid var(--accent); outline-offset: 3px; }
 .source-row { padding: 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center; }
 .source-copy { min-width: 0; }
 .source-meta { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 7px 13px; color: var(--muted); font-size: 10px; }

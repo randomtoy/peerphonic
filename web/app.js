@@ -23,6 +23,7 @@ const elements = {
   torrentFile: document.querySelector("#torrent-file"),
   importMessage: document.querySelector("#import-message"),
   imports: document.querySelector("#imports"),
+  importActionMessage: document.querySelector("#import-action-message"),
   importCount: document.querySelector("#import-count"),
   userForm: document.querySelector("#user-form"),
   newUsername: document.querySelector("#new-username"),
@@ -218,6 +219,7 @@ function empty(message) {
 function showDashboard(visible) {
   if (!visible) {
     showDiscoverySettings(false);
+    elements.importActionMessage.textContent = "";
     clearDiscovery();
     discovery.form.reset();
     discovery.scopeLoaded = discovery.scopeChanged = false;
@@ -340,9 +342,80 @@ function renderImports(items) {
         </p>
         ${item.error ? `<p class="form-error">${escapeHTML(item.error)}</p>` : ""}
       </div>
-      <span class="status ${item.state === "failed" ? "failed" : ""}">${escapeHTML(labels[item.state] || item.state)}</span>
+      <div class="source-actions">
+        <span class="status ${item.state === "failed" ? "failed" : ""}">${escapeHTML(labels[item.state] || item.state)}</span>
+      </div>
     </article>`;
   }).join("");
+  elements.imports.querySelectorAll(".source-actions").forEach((actions, index) => {
+    const button = importAction(items[index]);
+    if (button) actions.append(button);
+  });
+}
+
+function importAction(job, selection) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = selection ? "button primary" : "button secondary";
+  const feedback = selection ? preview.feedback : elements.importActionMessage;
+  if (job.state === "ready" && job.sourceId) {
+    button.textContent = "Open source";
+    button.onclick = () => openImportedSource(job.sourceId, selection, feedback);
+  } else if (job.state === "failed" && job.retryFrom) {
+    button.textContent = job.retryFrom === "scanning" ? "Retry scan" : "Retry metadata fetch";
+    button.onclick = () => retryImport(job, selection, button, feedback);
+  } else {
+    return null;
+  }
+  return button;
+}
+
+async function openImportedSource(sourceId, selection, feedback) {
+  const find = () => Array.from(elements.sources.children).find(row => row.dataset.sourceId === sourceId);
+  const authorization = state.authorization;
+  // The job can finish just after the source list was read.
+  if (!find()) await refresh();
+  if (authorization !== state.authorization || (selection && selection !== previewSelection)) return;
+  const row = find();
+  if (!row) {
+    feedback.className = "form-message error";
+    feedback.textContent = "Source unavailable. Refresh to check whether it is still in the library.";
+    return;
+  }
+  if (selection) closePreview();
+  activatePage("sources");
+  elements.importActionMessage.textContent = "";
+  row.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "center" });
+}
+
+async function retryImport(job, selection, button, feedback) {
+  if (button.disabled) return;
+  if (job.retryFrom === "fetching_metadata" &&
+      !window.confirm("Request metadata again? Peers can see your server’s IP address.")) return;
+  const authorization = state.authorization;
+  button.disabled = true;
+  feedback.className = "form-message";
+  feedback.textContent = "Retrying import…";
+  try {
+    const item = await api(`/api/v1/imports/${encodeURIComponent(job.id)}/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ updatedAt: job.updatedAt, retryFrom: job.retryFrom }),
+    });
+    if (authorization !== state.authorization) return;
+    if (selection && selection === previewSelection) renderPreviewImport(selection, item);
+    if (!selection) feedback.textContent = "";
+    refresh();
+  } catch (error) {
+    if (authorization !== state.authorization) return;
+    refresh();
+    if (selection && selection !== previewSelection) return;
+    button.disabled = false;
+    feedback.className = "form-message error";
+    feedback.textContent = error.message;
+    if (selection && error.status === 409) preview.again.hidden = false;
+  }
 }
 
 function groupTrackDownloads(items) {
@@ -634,29 +707,36 @@ function renderAudit(items) {
 }
 
 function renderSources(items) {
+  const focused = elements.sources.querySelector(".source-row:focus")?.dataset.sourceId;
   elements.sourceCount.textContent = `${items.length} total`;
   elements.sources.replaceChildren();
   if (!items.length) {
     elements.sources.append(empty("Upload a .torrent through the API to add a source."));
     return;
   }
-  elements.sources.innerHTML = items.map((item) => `<article class="source-row">
+  elements.sources.innerHTML = items.map((item) => `<article class="source-row" tabindex="-1">
     <div class="source-copy">
       <h3>${escapeHTML(item.name || item.id)}</h3>
       <p class="source-meta">
         ${item.contentKind === "audiobook" ? "<span>Audiobook</span>" : item.contentKind === "music" ? "<span>Music</span>" : ""}
-        <span>${item.tracks || 0} tracks</span>
+        <span>${item.tracks || 0} track${item.tracks === 1 ? "" : "s"}</span>
         <span>${item.attached ? "Attached" : "Idle"}</span>
         ${item.paused ? '<span class="tag">Paused</span>' : ""}
         ${item.pinned ? '<span class="tag pinned">Pinned</span>' : ""}
       </p>
     </div>
     <div class="source-actions">
-      <button class="button secondary" data-action="${item.paused ? "resume" : "pause"}" data-id="${escapeHTML(item.id)}">${item.paused ? "Resume" : "Pause"}</button>
-      <button class="button secondary" data-action="${item.pinned ? "unpin" : "pin"}" data-id="${escapeHTML(item.id)}">${item.pinned ? "Unpin" : "Pin cache"}</button>
-      <button class="button danger" data-action="remove" data-id="${escapeHTML(item.id)}" data-name="${escapeHTML(item.name)}">Remove</button>
+      <button class="button secondary" data-action="${item.paused ? "resume" : "pause"}">${item.paused ? "Resume" : "Pause"}</button>
+      <button class="button secondary" data-action="${item.pinned ? "unpin" : "pin"}">${item.pinned ? "Unpin" : "Pin cache"}</button>
+      <button class="button danger" data-action="remove">Remove</button>
     </div>
   </article>`).join("");
+  Array.from(elements.sources.children).forEach((row, index) => {
+    const { id, name } = items[index];
+    row.dataset.sourceId = id;
+    row.querySelector("[data-action=remove]").dataset.name = name || id;
+    if (id === focused) row.focus({ preventScroll: true });
+  });
 }
 
 function renderLibraryScan(status) {
@@ -1224,6 +1304,7 @@ const preview = {
   confirm: document.querySelector("#preview-confirm"),
   importButton: document.querySelector("#preview-import"),
   again: document.querySelector("#preview-again"),
+  actions: document.querySelector("#preview-actions"),
 };
 let previewSelection = null;
 
@@ -1234,7 +1315,14 @@ function closePreview() {
   resetPreviewContents();
 }
 
+function setPreviewAction(button) {
+  preview.jobAction?.remove();
+  preview.jobAction = button;
+  if (button) preview.actions.append(button);
+}
+
 function resetPreviewContents() {
+  setPreviewAction(null);
   preview.contents.hidden = true;
   preview.contents.replaceChildren();
   preview.type.hidden = preview.feedback.hidden = preview.confirm.hidden = preview.again.hidden = true;
@@ -1298,6 +1386,7 @@ async function requestPreview(selection, fetchPeers) {
   const { resultId, offerId, controller, path } = selection;
   resetPreviewContents();
   selection.previewId = "";
+  selection.job = null;
   preview.close.textContent = "Cancel";
   preview.peers.hidden = true;
   preview.status.className = "form-message";
@@ -1326,7 +1415,12 @@ async function requestPreview(selection, fetchPeers) {
     if (selection !== previewSelection) return;
     preview.status.classList.add("error");
     preview.status.textContent = error.status === 404 ? "Search expired or offer unavailable. Start a new search." : error.message;
-    if (fetchPeers && error.status === 504) preview.peers.hidden = false;
+    if (!error.status || error.status >= 500 || error.status === 429) {
+      if (fetchPeers) preview.peers.hidden = false;
+      else preview.again.hidden = false;
+    } else if (error.status === 409) {
+      preview.again.hidden = false;
+    }
   } finally {
     if (selection === previewSelection) preview.close.textContent = "Close";
   }
@@ -1370,6 +1464,63 @@ async function confirmPreview(selection) {
   }
 }
 
+function renderPreviewImport(selection, job) {
+  selection.job = job;
+  selection.statusInterrupted = false;
+  preview.importButton.hidden = preview.again.hidden = true;
+  preview.feedback.className = "form-message";
+  setPreviewAction(importAction(job, selection));
+  switch (job.state) {
+    case "ready": {
+      const notice = job.warnings ? ` ${scanWarnings(job.warnings)}.` : "";
+      preview.feedback.textContent = `Source imported · ${job.tracks} audio track${job.tracks === 1 ? "" : "s"} in the catalog.${notice} Playback depends on available peers or cached audio.`;
+      break;
+    }
+    case "failed":
+      preview.feedback.classList.add("error");
+      preview.feedback.textContent = "Import failed. " + (job.error || "Review the offer again.");
+      preview.again.hidden = Boolean(job.retryFrom);
+      break;
+    case "scanning":
+      preview.feedback.textContent = "Metadata saved. Waiting for the library scan. You can close this window and follow Recent imports.";
+      break;
+    default:
+      preview.feedback.textContent = "Fetching metadata. You can close this window and follow Recent imports.";
+  }
+}
+
+function updatePreviewJob(items) {
+  const previous = previewSelection?.job;
+  if (!previous?.id) return;
+  const job = items.find(item => item.id === previous.id && (!previous.sourceId || item.sourceId === previous.sourceId));
+  if (!job) {
+    previewSelection.job = null;
+    setPreviewAction(null);
+    preview.feedback.className = "form-message error";
+    preview.feedback.textContent = "This import is no longer listed. Review the offer again.";
+    preview.again.hidden = false;
+  } else if (job.state !== previous.state || job.updatedAt !== previous.updatedAt || previewSelection.statusInterrupted) {
+    renderPreviewImport(previewSelection, job);
+  }
+}
+
+function interruptPreviewStatus() {
+  const job = previewSelection?.job;
+  if (!job || !["scanning", "fetching_metadata"].includes(job.state)) return;
+  previewSelection.statusInterrupted = true;
+  preview.feedback.className = "form-message error";
+  preview.feedback.textContent = "Could not check import progress. The job may still be running.";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button primary";
+  button.textContent = "Check status";
+  button.onclick = () => {
+    button.disabled = true;
+    refresh();
+  };
+  setPreviewAction(button);
+}
+
 async function importPreview(selection) {
   if (!selection || preview.importButton.hidden || preview.importButton.disabled) return;
   const { resultId, offerId, previewId, path } = selection;
@@ -1384,20 +1535,14 @@ async function importPreview(selection) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ resultId, offerId, previewId }),
     });
-    if (authorization === state.authorization) refresh();
-    if (selection !== previewSelection) return;
-    preview.importButton.hidden = true;
-    const { state: importState, tracks, warnings } = receipt.import;
-    if (importState === "ready") {
-      const notice = warnings ? ` ${scanWarnings(warnings)}.` : "";
-      preview.feedback.textContent = `Source imported · ${tracks} audio track${tracks === 1 ? "" : "s"} in the catalog.${notice} Playback depends on available peers or cached audio.`;
-    } else {
-      preview.feedback.textContent = importState === "scanning" ? scanPendingMessage : "Import started. See Recent imports for progress.";
+    if (selection === previewSelection) {
+      renderPreviewImport(selection, { ...receipt.import, id: receipt.import.jobId });
     }
+    if (authorization === state.authorization) refresh();
   } catch (error) {
-    if (selection !== previewSelection) return;
     const retryable = !error.status || error.status >= 500;
-    if (retryable) refresh();
+    if (retryable && authorization === state.authorization) refresh();
+    if (selection !== previewSelection) return;
     preview.importButton.hidden = !retryable;
     preview.importButton.disabled = !retryable;
     preview.feedback.classList.add("error");
@@ -1446,11 +1591,17 @@ function changeDiscoveryPage(direction) {
 discovery.prev.addEventListener("click", () => changeDiscoveryPage(-1));
 discovery.next.addEventListener("click", () => changeDiscoveryPage(1));
 
+let refreshRequest = 0;
+
 async function refresh() {
   if (!state.authorization) return;
+  const request = ++refreshRequest;
+  const authorization = state.authorization;
+  const current = () => request === refreshRequest && authorization === state.authorization;
   elements.refresh.disabled = true;
   try {
     const session = await api("/api/v1/session");
+    if (!current()) return;
     state.session = session;
     const allowed = new Set(session.permissions || []);
     const canMonitor = allowed.has(permissions.monitoring);
@@ -1477,6 +1628,7 @@ async function refresh() {
       canManageCatalog ? api("/api/v1/catalog/artists") : Promise.resolve({ artists: [], aliases: [] }),
       canMonitor ? api("/api/v1/audit?limit=50") : Promise.resolve({ entries: [] }),
     ]);
+    if (!current()) return;
     const imports = importPayload.imports || [];
     const downloads = downloadPayload.downloads || [];
     const transfers = transferPayload.transfers || [];
@@ -1495,6 +1647,7 @@ async function refresh() {
     renderTransfers(transfers);
     if (canMonitor) renderAudit(auditPayload.entries || []);
     renderSources(sources);
+    updatePreviewJob(imports);
     renderUsers(users, session);
     if (canManageCatalog) renderCatalog(catalogPayload);
     if (canManageSources) renderLibraryScan(scanStatus);
@@ -1508,18 +1661,20 @@ async function refresh() {
     window.clearTimeout(state.refreshTimer);
     if (active) state.refreshTimer = window.setTimeout(refresh, 3000);
   } catch (error) {
+    if (!current()) return;
     if (error.status === 401) {
       state.authorization = "";
       sessionStorage.removeItem("peerphonic.authorization");
       showDashboard(false);
       elements.loginError.textContent = "The username or password is incorrect.";
     } else {
+      interruptPreviewStatus();
       elements.connection.textContent = "Connection error";
       elements.connection.classList.remove("online");
       elements.loginError.textContent = error.message;
     }
   } finally {
-    elements.refresh.disabled = false;
+    if (request === refreshRequest) elements.refresh.disabled = false;
   }
 }
 
@@ -1929,7 +2084,8 @@ elements.trackMetadataForm.addEventListener("submit", async (event) => {
 elements.sources.addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button) return;
-  const { action, id, name } = button.dataset;
+  const { action, name } = button.dataset;
+  const id = button.closest("[data-source-id]").dataset.sourceId;
   let path = `/api/v1/torrents/${encodeURIComponent(id)}/${action}`;
   let method = "POST";
   if (action === "remove") {
