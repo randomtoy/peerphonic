@@ -352,7 +352,7 @@ func (p *Provider) ManagedSources(ctx context.Context) ([]domain.ManagedSource, 
 		if err != nil {
 			return nil, fmt.Errorf("open torrent metadata %q: %w", entry.Name(), err)
 		}
-		catalog, readErr := p.ReadCatalog(file)
+		catalog, readErr := ParseCatalog(file)
 		closeErr := file.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("read torrent metadata %q: %w", entry.Name(), readErr)
