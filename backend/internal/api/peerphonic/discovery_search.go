@@ -85,6 +85,7 @@ func RegisterDiscoverySearches(mux *http.ServeMux, searches *services.SearchSess
 	routes := http.NewServeMux()
 	routes.HandleFunc("POST "+endpoint, handler)
 	routes.HandleFunc("POST "+endpoint+"/{searchId}/more", handler)
+	routes.HandleFunc("POST "+endpoint+"/{searchId}/metadata", discoveryMetadataHandler(searches, authenticator))
 	routes.HandleFunc("GET "+endpoint+"/{searchId}", handler)
 	routes.HandleFunc("DELETE "+endpoint+"/{searchId}", handler)
 	mux.Handle(endpoint, routes)
@@ -190,6 +191,7 @@ type collectionResponse struct {
 // Only public display fields cross the API boundary. Retrieval handles and
 // indexer cursors stay in the session.
 type offerResponse struct {
+	OfferID      string     `json:"offerId"`
 	Format       string     `json:"format,omitempty"`
 	Seeders      *int64     `json:"seeders,omitempty"`
 	Freeleech    *bool      `json:"freeleech,omitempty"`
@@ -215,7 +217,7 @@ func searchResponse(s services.SearchSnapshot) discoverySearchResponse {
 		for j, offer := range item.Offers {
 			stats := s.Stats[offer.Ref]
 			row.Offers[j] = offerResponse{
-				Format: stats.Format, Seeders: stats.Seeders, Freeleech: stats.Freeleech,
+				OfferID: offer.ID, Format: stats.Format, Seeders: stats.Seeders, Freeleech: stats.Freeleech,
 				ConnectionID: offer.Ref.ConnectionID, IndexerID: offer.Ref.IndexerID, IndexerName: offer.IndexerName,
 				Title: offer.Title, SizeBytes: offer.SizeBytes, PublishedAt: offer.PublishedAt,
 			}

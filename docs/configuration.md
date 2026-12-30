@@ -218,6 +218,40 @@ fail a corresponding filter and sort last in either direction. Relevance
 prioritizes exact matches, then phrases, then individual words. More seeders
 break relevance ties. Equal keys retain the original result order.
 
+#### Prepare metadata for one offer
+
+Use `POST /api/v1/discovery/searches/{searchId}/metadata` with the result's
+`id` and one of its `offers[].offerId` values from the polling response.
+
+```json
+{"resultId":"RESULT_ID","offerId":"OFFER_ID"}
+```
+
+The session owner needs `sources.manage`. The endpoint accepts only these two
+IDs. It returns the IDs and `kind`. A `torrent` response includes `sizeBytes`
+for the metadata file. A `magnet` response means peer metadata is still
+needed. No peer connection, import or scan starts during this request.
+
+The server accepts only download URLs on the configured scheme, host, port
+and proxy base path for the selected indexer. Supported paths are Jackett's
+`/dl/{indexerId}` and Prowlarr's `/{indexerId}/download` and
+`/api/v1/indexer/{indexerId}/download`. Configure the indexer to proxy downloads
+through that server. Direct tracker URLs and HTTP redirects are rejected.
+A redirect to a valid magnet is handled locally.
+
+The connection timeout and a 16 MiB file limit apply. Peerphonic checks the
+torrent's info hash when the listing supplies one. It keeps only the last
+successfully prepared offer in session memory until another selection,
+expiry or restart. The response omits credentials, addresses and raw metadata.
+
+- HTTP 404 indicates an unknown, expired or inaccessible selection.
+- HTTP 409 indicates changed discovery settings or a mismatched info hash.
+  Run a new search before selecting an offer again.
+- HTTP 422 indicates an untrusted location, unsupported offer, invalid
+  metadata or an oversized response.
+- HTTP 429, 502 and 504 indicate rate limiting, an upstream failure and a
+  timeout respectively.
+
 ## Soulseek and slskd
 
 | JSON field | Environment | CLI | Default |

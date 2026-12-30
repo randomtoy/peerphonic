@@ -1,0 +1,148 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/randomtoy/peerphonic/backend/internal/config"
+	"github.com/randomtoy/peerphonic/backend/internal/core/services"
+)
+
+func TestDiscoveryMetadataAPI(t *testing.T) {
+	const torrent = "d4:infod6:lengthi1e4:name6:a.flac12:piece lengthi1e6:pieces20:01234567890123456789ee"
+	var downloads atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("apikey") != "secret-key" {
+			t.Error("missing credential")
+			w.WriteHeader(403)
+			return
+		}
+		switch {
+		case r.URL.Path == "/7/download":
+			downloads.Add(1)
+			if q.Get("link") != "private-link" {
+				t.Error("wrong download")
+			}
+			io.WriteString(w, torrent)
+		case q.Get("t") == "caps":
+			io.WriteString(w, `<caps><searching><search available="yes" supportedParams="q"/></searching><categories><category id="3000"/></categories></caps>`)
+		case q.Get("t") == "search":
+			fmt.Fprintf(w, `<rss><channel>
+				<item><title>A</title><link>http://%s/7/download?apikey=secret-key&amp;link=private-link</link></item>
+				<item><title>B</title><link>magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01</link></item>
+				<item><title>C</title><link>http://%s/private?apikey=secret-key</link></item>
+			</channel></rss>`, r.Host, r.Host)
+		default:
+			t.Error("untrusted request")
+		}
+	}))
+	defer upstream.Close()
+
+	cfg := config.Defaults()
+	cfg.MusicDir, cfg.CacheDir, cfg.TorrentDir = t.TempDir(), t.TempDir(), t.TempDir()
+	cfg.Database = filepath.Join(t.TempDir(), "catalog.db")
+	cfg.TorrentPort, cfg.Scan = 0, false
+	var logs bytes.Buffer
+	app, err := buildApplication(t.Context(), cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	request := func(method, path, body string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.SetBasicAuth(cfg.Username, cfg.Password)
+		rec := httptest.NewRecorder()
+		app.handler.ServeHTTP(rec, req)
+		if rec.Code != status || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s %s: got %d expected %d with no-store", method, path, rec.Code, status)
+		}
+		for _, secret := range []string{"secret-key", "private-link", "magnet:", "abcdef0123", "a.flac", "piece length"} {
+			if strings.Contains(rec.Body.String(), secret) || strings.Contains(logs.String(), secret) {
+				t.Fatal("private data in response or logs")
+			}
+		}
+		return rec.Body.String()
+	}
+	const settings = "/api/v1/settings/discovery"
+	request("PUT", settings, `{"version":0,"connections":[{"provider":"prowlarr","name":"Local","url":"`+upstream.URL+`/7/api","timeoutSeconds":2,"apiKey":"secret-key"}]}`, 200)
+	const endpoint = "/api/v1/discovery/searches"
+	var view struct {
+		SearchID, State string
+		Results         []struct {
+			ID, Title string
+			Offers    []struct{ OfferID string }
+		}
+	}
+	if err := json.Unmarshal([]byte(request("POST", endpoint, `{"scope":"all","text":"winter"}`, 202)), &view); err != nil {
+		t.Fatal(err)
+	}
+	path := endpoint + "/" + view.SearchID
+	deadline := time.Now().Add(5 * time.Second)
+	for view.State == "running" && time.Now().Before(deadline) {
+		if err := json.Unmarshal([]byte(request("GET", path+"?sort=title", "", 200)), &view); err != nil {
+			t.Fatal(err)
+		}
+		if view.State == "running" {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if len(view.Results) != 3 || downloads.Load() != 0 {
+		t.Fatal("missing results or eager download")
+	}
+	payload := func(item, offer int) string {
+		t.Helper()
+		result := view.Results[offer]
+		if len(result.Offers) != 1 || result.Offers[0].OfferID == "" {
+			t.Fatal("missing offer ID")
+		}
+		return fmt.Sprintf(`{"resultId":%q,"offerId":%q}`, view.Results[item].ID, result.Offers[0].OfferID)
+	}
+	path += "/metadata"
+	request("POST", path, `{"resultId":"a","offerId":"b","url":"http://elsewhere.invalid/"}`, 400)
+	request("POST", path+"?url=other", payload(0, 0), 400)
+	request("POST", path, payload(0, 1), 404)
+	request("POST", path, payload(2, 2), 422)
+	if downloads.Load() != 0 {
+		t.Fatal("downloaded before valid selection")
+	}
+	var receipt services.MetadataReceipt
+	if err := json.Unmarshal([]byte(request("POST", path, payload(0, 0), 200)), &receipt); err != nil || receipt.Kind != "torrent" || receipt.SizeBytes != len(torrent) || receipt.OfferID != view.Results[0].Offers[0].OfferID {
+		t.Fatal("wrong torrent receipt")
+	}
+	request("POST", path, payload(0, 0), 200)
+	if !strings.Contains(request("POST", path, payload(1, 1), 200), `"kind":"magnet"`) {
+		t.Fatal("missing magnet indication")
+	}
+	request("PUT", settings, `{"version":1,"connections":[]}`, 200)
+	request("POST", path, payload(1, 1), 409)
+	request("POST", path, payload(0, 0), 409)
+	if downloads.Load() != 1 {
+		t.Fatal("unexpected repeat download")
+	}
+	for _, dir := range []string{cfg.TorrentDir, cfg.CacheDir} {
+		if err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				t.Error("metadata retrieval wrote media or files")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if artists, err := app.catalog.Artists(t.Context()); err != nil || len(artists) != 0 {
+		t.Fatal("metadata retrieval changed the library")
+	}
+}
