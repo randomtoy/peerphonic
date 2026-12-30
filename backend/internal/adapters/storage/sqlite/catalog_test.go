@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -511,5 +512,38 @@ func TestCatalogSearchIsUnicodeAwareAndPagedIndependently(t *testing.T) {
 	}
 	if len(result.Artists) != 1 || len(result.Albums) != 0 || len(result.Songs) != 1 {
 		t.Fatalf("paged result = %#v", result)
+	}
+}
+
+func TestHasSourceKeysChecksEveryFileAcrossBatches(t *testing.T) {
+	ctx := t.Context()
+	catalog, err := Open(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catalog.Close()
+	var sources []domain.TrackSource
+	var keys []string
+	for i := range 1001 {
+		key := fmt.Sprintf("album/%d.flac", i)
+		keys = append(keys, key)
+		sources = append(sources, domain.TrackSource{
+			Track: domain.Track{ID: "one-track"}, Ref: domain.SourceRef{Provider: "remote", Key: key},
+		})
+	}
+	if err := catalog.SaveTrackSources(ctx, sources); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := catalog.HasSourceKeys(ctx, "remote", append(keys, keys[0], keys[0])); err != nil || !ok {
+		t.Fatalf("all sources: %v, %v", ok, err)
+	}
+	keys[len(keys)-1] = "album/missing.flac"
+	if err := catalog.SaveTrackSource(ctx, domain.TrackSource{
+		Track: domain.Track{ID: "one-track"}, Ref: domain.SourceRef{Provider: "local", Key: keys[len(keys)-1]},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := catalog.HasSourceKeys(ctx, "remote", keys); err != nil || ok {
+		t.Fatalf("missing source in final batch: %v, %v", ok, err)
 	}
 }

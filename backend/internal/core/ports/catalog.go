@@ -32,6 +32,12 @@ type Catalog interface {
 	DeletePlaylist(ctx context.Context, id string) error
 }
 
+// SourceRegistry checks the provider references committed to the catalog.
+// Each key must be present, even when several keys share a logical track.
+type SourceRegistry interface {
+	HasSourceKeys(ctx context.Context, provider string, keys []string) (bool, error)
+}
+
 // TrackSourceWriter incrementally persists a selected provider result without
 // replacing the provider's complete catalog.
 type TrackSourceWriter interface {

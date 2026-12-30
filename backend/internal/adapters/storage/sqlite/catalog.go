@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -326,6 +327,31 @@ func (c *Catalog) Track(ctx context.Context, id string) (domain.Track, error) {
 		return domain.Track{}, fmt.Errorf("query track: %w", err)
 	}
 	return track, nil
+}
+
+// HasSourceKeys uses the unique (provider, source_key) index. Bound the
+// parameter count for large collections on both SQLite and PostgreSQL.
+func (c *Catalog) HasSourceKeys(ctx context.Context, provider string, keys []string) (bool, error) {
+	for batch := range slices.Chunk(keys, 500) {
+		seen := make(map[string]bool, len(batch))
+		args := make([]any, 1, len(batch)+1)
+		args[0] = provider
+		for _, key := range batch {
+			if !seen[key] {
+				seen[key] = true
+				args = append(args, key)
+			}
+		}
+		query := `SELECT COUNT(*) FROM track_sources WHERE provider = ? AND source_key IN (?` + strings.Repeat(",?", len(seen)-1) + ")"
+		var count int
+		if err := c.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+			return false, fmt.Errorf("check catalog source keys: %w", err)
+		}
+		if count != len(seen) {
+			return false, nil
+		}
+	}
+	return len(keys) > 0, nil
 }
 
 func (c *Catalog) Sources(ctx context.Context, trackID string) ([]domain.SourceRef, error) {
