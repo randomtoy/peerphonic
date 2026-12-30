@@ -90,19 +90,6 @@ type CompletedFile struct {
 	Path    string
 }
 
-type Catalog struct {
-	InfoHash string
-	Name     string
-	Tracks   []domain.TrackSource
-}
-
-type catalogFile struct {
-	parts       []string
-	length      int64
-	extension   string
-	contentType string
-}
-
 type cacheFile struct {
 	infoHash    string
 	logicalPath string
@@ -526,61 +513,6 @@ func (p *Provider) Close() error {
 	return err
 }
 
-func (p *Provider) ReadCatalog(reader io.Reader) (Catalog, error) {
-	meta, err := metainfo.Load(reader)
-	if err != nil {
-		return Catalog{}, fmt.Errorf("read torrent metainfo: %w", err)
-	}
-	info, err := meta.UnmarshalInfo()
-	if err != nil {
-		return Catalog{}, fmt.Errorf("decode torrent info: %w", err)
-	}
-	name := strings.TrimSpace(info.BestName())
-	if name == "" {
-		return Catalog{}, fmt.Errorf("torrent name is empty")
-	}
-	infoHash := meta.HashInfoBytes().HexString()
-	if err := p.migrateLegacyData(infoHash, info); err != nil {
-		return Catalog{}, fmt.Errorf("migrate legacy torrent cache: %w", err)
-	}
-	result := Catalog{InfoHash: infoHash, Name: name}
-	var audioFiles []catalogFile
-	var artworkFiles []catalogFile
-	for _, file := range info.UpvertedFiles() {
-		parts, err := safePath(name, file.BestPath())
-		if err != nil {
-			return Catalog{}, err
-		}
-		extension := strings.ToLower(path.Ext(parts[len(parts)-1]))
-		if format, supported := audioformat.ByExtension(extension); supported {
-			audioFiles = append(audioFiles, catalogFile{
-				parts: parts, length: file.Length, extension: extension, contentType: format.ContentType,
-			})
-		} else if contentType, supported := imageContentTypes[extension]; supported {
-			artworkFiles = append(artworkFiles, catalogFile{
-				parts: parts, length: file.Length, extension: extension, contentType: contentType,
-			})
-		}
-	}
-	for _, file := range audioFiles {
-		track := makeTrack(infoHash, file.parts, file.length, file.extension, file.contentType)
-		p.registerTrack(track.Ref.Key, track.Track.ID)
-		p.registerCacheFile(track.Ref.Key, infoHash, strings.Join(file.parts, "/"))
-		if artwork, ok := bestArtwork(file.parts, artworkFiles); ok {
-			logicalPath := strings.Join(artwork.parts, "/")
-			id := domain.StableID("torrentart", infoHash, logicalPath)
-			track.Track.CoverArtID = id
-			p.registerArtwork(id, domain.SourceRef{Provider: Name, Key: infoHash + "/" + logicalPath})
-		}
-		result.Tracks = append(result.Tracks, track)
-	}
-	for _, file := range artworkFiles {
-		logicalPath := strings.Join(file.parts, "/")
-		p.registerCacheFile(infoHash+"/"+logicalPath, infoHash, logicalPath)
-	}
-	return result, nil
-}
-
 func (p *Provider) open(ctx context.Context, ref domain.SourceRef) (ports.ResolvedSource, error) {
 	p.operation.RLock()
 	defer p.operation.RUnlock()
@@ -611,13 +543,17 @@ func (p *Provider) open(ctx context.Context, ref domain.SourceRef) (ports.Resolv
 	if err != nil {
 		return ports.ResolvedSource{}, fmt.Errorf("decode torrent %s: %w", infoHash, err)
 	}
-	if err := p.migrateLegacyData(infoHash, info); err != nil {
+	files, _, err := parseFiles(info)
+	if err != nil {
+		return ports.ResolvedSource{}, fmt.Errorf("read torrent %s files: %w", infoHash, err)
+	}
+	if err := p.migrateLegacyData(infoHash, files); err != nil {
 		return ports.ResolvedSource{}, fmt.Errorf("migrate torrent %s cache: %w", infoHash, err)
 	}
-	if err := p.prepareLegacyData(infoHash, info); err != nil {
+	if err := p.prepareLegacyData(infoHash, files); err != nil {
 		return ports.ResolvedSource{}, fmt.Errorf("prepare torrent %s cache verification: %w", infoHash, err)
 	}
-	if err := p.reconcileCacheData(infoHash, info); err != nil {
+	if err := p.reconcileCacheData(infoHash, files); err != nil {
 		return ports.ResolvedSource{}, fmt.Errorf("reconcile torrent %s cache: %w", infoHash, err)
 	}
 	spec, err := torrentclient.TorrentSpecFromMetaInfoErr(meta)
@@ -977,19 +913,14 @@ func (p *Provider) cachePath(infoHash, logicalPath string) string {
 	return filepath.Join(p.dataRoot, infoHash, filepath.FromSlash(logicalPath))
 }
 
-func (p *Provider) migrateLegacyData(infoHash string, info metainfo.Info) error {
+func (p *Provider) migrateLegacyData(infoHash string, files []ParsedFile) error {
 	if p.dataRoot == "" {
 		return nil
 	}
 	p.legacyMu.Lock()
 	defer p.legacyMu.Unlock()
-	name := strings.TrimSpace(info.BestName())
-	for _, file := range info.UpvertedFiles() {
-		parts, err := safePath(name, file.BestPath())
-		if err != nil {
-			return err
-		}
-		if err := p.migrateLegacyFileLocked(infoHash, strings.Join(parts, "/")); err != nil {
+	for _, file := range files {
+		if err := p.migrateLegacyFileLocked(infoHash, file.Path); err != nil {
 			return err
 		}
 	}
@@ -1038,7 +969,7 @@ func (p *Provider) migrateLegacyFileLocked(infoHash, logicalPath string) error {
 	return nil
 }
 
-func (p *Provider) prepareLegacyData(infoHash string, info metainfo.Info) error {
+func (p *Provider) prepareLegacyData(infoHash string, files []ParsedFile) error {
 	if p.dataRoot == "" {
 		return nil
 	}
@@ -1048,13 +979,8 @@ func (p *Provider) prepareLegacyData(infoHash string, info metainfo.Info) error 
 	if !fileExists(markerPath) {
 		return nil
 	}
-	name := strings.TrimSpace(info.BestName())
-	for _, file := range info.UpvertedFiles() {
-		parts, err := safePath(name, file.BestPath())
-		if err != nil {
-			return err
-		}
-		completePath := p.cachePath(infoHash, strings.Join(parts, "/"))
+	for _, file := range files {
+		completePath := p.cachePath(infoHash, file.Path)
 		if !fileExists(completePath) {
 			continue
 		}
@@ -1071,19 +997,14 @@ func (p *Provider) prepareLegacyData(infoHash string, info metainfo.Info) error 
 	return nil
 }
 
-func (p *Provider) reconcileCacheData(infoHash string, info metainfo.Info) error {
+func (p *Provider) reconcileCacheData(infoHash string, files []ParsedFile) error {
 	if p.dataRoot == "" {
 		return nil
 	}
 	p.legacyMu.Lock()
 	defer p.legacyMu.Unlock()
-	name := strings.TrimSpace(info.BestName())
-	for _, file := range info.UpvertedFiles() {
-		parts, err := safePath(name, file.BestPath())
-		if err != nil {
-			return err
-		}
-		completePath := p.cachePath(infoHash, strings.Join(parts, "/"))
+	for _, file := range files {
+		completePath := p.cachePath(infoHash, file.Path)
 		partialPath := completePath + ".part"
 		if !fileExists(completePath) || !fileExists(partialPath) {
 			continue
@@ -1098,59 +1019,6 @@ func (p *Provider) reconcileCacheData(infoHash string, info metainfo.Info) error
 func fileExists(filePath string) bool {
 	info, err := os.Stat(filePath)
 	return err == nil && info.Mode().IsRegular()
-}
-
-func bestArtwork(audioParts []string, candidates []catalogFile) (catalogFile, bool) {
-	albumDirectory := strings.Join(audioParts[:len(audioParts)-1], "/")
-	bestScore := int(^uint(0) >> 1)
-	var best catalogFile
-	found := false
-	for _, candidate := range candidates {
-		candidateDirectory := strings.Join(candidate.parts[:len(candidate.parts)-1], "/")
-		depth := 0
-		switch {
-		case candidateDirectory == albumDirectory:
-		case strings.HasPrefix(candidateDirectory, albumDirectory+"/"):
-			depth = strings.Count(strings.TrimPrefix(candidateDirectory, albumDirectory+"/"), "/") + 1
-		default:
-			continue
-		}
-		priority := torrentArtworkPriority(candidate.parts[len(candidate.parts)-1])
-		score := depth*10 + priority
-		logicalPath := strings.Join(candidate.parts, "/")
-		if !found || score < bestScore ||
-			(score == bestScore && logicalPath < strings.Join(best.parts, "/")) {
-			best, bestScore, found = candidate, score, true
-		}
-	}
-	return best, found
-}
-
-func torrentArtworkPriority(name string) int {
-	stem := strings.ToLower(strings.TrimSuffix(name, path.Ext(name)))
-	switch stem {
-	case "cover", "folder", "front", "albumart":
-		return 0
-	}
-	for _, prefix := range []string{"cover", "folder", "front", "albumart"} {
-		if strings.HasPrefix(stem, prefix) {
-			return 1
-		}
-	}
-	for _, prefix := range []string{"scan", "img", "image", "artwork", "booklet"} {
-		if strings.HasPrefix(stem, prefix) {
-			return 30
-		}
-	}
-	for _, prefix := range []string{"cd", "disc", "disk"} {
-		if strings.HasPrefix(stem, prefix) {
-			return 40
-		}
-	}
-	if strings.HasPrefix(stem, "back") || strings.HasPrefix(stem, "rear") {
-		return 80
-	}
-	return 50
 }
 
 // boundedReader prevents a piece shared with the next torrent file from being
@@ -1210,17 +1078,4 @@ func (r *boundedReader) Close() error {
 		}
 	})
 	return err
-}
-
-func safePath(root string, fileParts []string) ([]string, error) {
-	parts := make([]string, 0, len(fileParts)+1)
-	parts = append(parts, root)
-	for _, part := range fileParts {
-		part = strings.TrimSpace(part)
-		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, `/\\`) {
-			return nil, fmt.Errorf("torrent contains unsafe path component %q", part)
-		}
-		parts = append(parts, part)
-	}
-	return parts, nil
 }
