@@ -120,6 +120,11 @@ scans resume after a restart. If the connection drops while importing,
 you can select **Import to library** again in the same preview. Peerphonic
 returns the original result without starting a second import.
 
+**In catalog** means that every supported audio file was registered. A scan
+warning can mean that tags could not be read and the track still uses its
+filename. **Failed** shows the reason for the failure. If a scan failed,
+fix the reported issue and retry the import.
+
 Use **Filters** to narrow the current results by content type, collection,
 indexer, format, size, year, author, series, seeders or freeleech. Enter
 multiple formats separated by commas to match any of them. **Apply filters**

@@ -310,6 +310,10 @@ function renderUsers(items, session) {
 
 const scanPendingMessage = "Metadata saved. The library scan will run automatically. See Recent imports for progress.";
 
+function scanWarnings(count) {
+  return count ? `${count} scan warning${count === 1 ? "" : "s"}` : "";
+}
+
 function renderImports(items) {
   elements.importCount.textContent = `${items.length} total`;
   elements.imports.replaceChildren();
@@ -321,15 +325,15 @@ function renderImports(items) {
     const labels = {
       fetching_metadata: "Fetching metadata",
       scanning: "Scan pending",
-      ready: "Ready",
+      ready: "In catalog",
       failed: "Failed",
     };
     return `<article class="source-row">
       <div class="source-copy">
         <h3>${escapeHTML(item.name || item.sourceId || item.id)}</h3>
         <p class="source-meta">
-          <span>${escapeHTML(labels[item.state] || item.state)}</span>
-          ${item.tracks ? `<span>${item.tracks} tracks</span>` : ""}
+          ${item.tracks ? `<span>${item.tracks} track${item.tracks === 1 ? "" : "s"}</span>` : ""}
+          ${item.warnings ? `<span>${escapeHTML(scanWarnings(item.warnings))}</span>` : ""}
           <span>${escapeHTML(item.provider)}</span>
         </p>
         ${item.error ? `<p class="form-error">${escapeHTML(item.error)}</p>` : ""}
@@ -1318,18 +1322,22 @@ async function importPreview(selection) {
     if (authorization === state.authorization) refresh();
     if (selection !== previewSelection) return;
     preview.importButton.hidden = true;
-    const { state: importState, tracks } = receipt.import;
-    preview.feedback.textContent = importState === "ready"
-      ? `Source imported · ${tracks} audio track${tracks === 1 ? "" : "s"}. Audio is fetched on demand.`
-      : importState === "scanning" ? scanPendingMessage : "Import started. See Recent imports for progress.";
+    const { state: importState, tracks, warnings } = receipt.import;
+    if (importState === "ready") {
+      const notice = warnings ? ` ${scanWarnings(warnings)}.` : "";
+      preview.feedback.textContent = `Source imported · ${tracks} audio track${tracks === 1 ? "" : "s"} in the catalog.${notice} Playback depends on available peers or cached audio.`;
+    } else {
+      preview.feedback.textContent = importState === "scanning" ? scanPendingMessage : "Import started. See Recent imports for progress.";
+    }
   } catch (error) {
     if (selection !== previewSelection) return;
     const retryable = !error.status || error.status >= 500;
+    if (retryable) refresh();
     preview.importButton.hidden = !retryable;
     preview.importButton.disabled = !retryable;
     preview.feedback.classList.add("error");
     preview.feedback.textContent = error.status === 404 ? "Search expired. Start a new search." :
-      retryable ? "Could not confirm the import. You can safely retry this selection." : error.message;
+      retryable ? "Could not confirm the import. Check Recent imports. You can safely retry this selection." : error.message;
     preview.again.hidden = error.status !== 409;
   }
 }
@@ -1633,10 +1641,12 @@ elements.torrentForm.addEventListener("submit", async (event) => {
     elements.torrentForm.reset();
     elements.importMessage.textContent = result.jobId ? scanPendingMessage
       : `Imported ${result.name || file.name} (${result.tracks || 0} tracks).`;
+    if (result.warnings) elements.importMessage.textContent += ` ${scanWarnings(result.warnings)}.`;
     await refresh();
   } catch (error) {
     elements.importMessage.className = "form-message error";
     elements.importMessage.textContent = error.message;
+    if (error.status >= 500) refresh();
   } finally {
     button.disabled = false;
   }

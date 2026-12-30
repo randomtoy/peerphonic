@@ -347,6 +347,26 @@ its digest and the confirmed type, then resumes pending scans without
 fetching metadata again. Missing or changed files are reported as failed.
 Removing a source through Peerphonic clears its job.
 
+#### Import status
+
+Read `GET /api/v1/imports` with `sources.manage`. Each job has one of four
+states.
+
+| State | Meaning |
+| --- | --- |
+| `fetching_metadata` | Waiting for magnet metadata. |
+| `scanning` | Waiting for the scanner, scanning or checking the catalog. |
+| `ready` | The catalog contains a source for every supported audio file. |
+| `failed` | The job could not finish. See the sanitized `error` field. |
+
+Peerphonic checks the provider and file key for each audio file, including
+different formats of the same song. A local copy cannot satisfy this check.
+An import fails if the scanner skips the selected torrent, a source is
+missing or the database check fails. Other torrents' warnings are ignored.
+The optional `warnings` count includes issues such as unreadable cached tags
+that still allow registration. The import response also includes this count.
+Catalog readiness does not guarantee peer availability.
+
 ## Soulseek and slskd
 
 | JSON field | Environment | CLI | Default |
