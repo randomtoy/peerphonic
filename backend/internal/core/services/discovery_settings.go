@@ -24,6 +24,7 @@ type DiscoverySettingsService struct {
 	codec   ports.DiscoveryKeyCodec
 	managed *ManagedJackett
 	checks  *DiscoveryChecks
+	setup   trackerSetup
 }
 
 func NewDiscoverySettingsService(
