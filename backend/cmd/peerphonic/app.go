@@ -43,6 +43,7 @@ type application struct {
 
 type metadataCatalog interface {
 	ports.Catalog
+	ports.SourceRegistry
 	ports.TrackSourceWriter
 	ports.TrackAliasWriter
 	ports.CatalogManager
@@ -218,7 +219,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		}
 	}
 	previewer := torrentprovider.NewPreviewer(torrentProvider)
-	torrentImporter, err = torrentscanner.NewImporter(ctx, cfg.TorrentDir, torrentProvider, previewer, scanManager)
+	torrentImporter, err = torrentscanner.NewImporter(ctx, cfg.TorrentDir, torrentProvider, previewer, scanManager, catalog)
 	if err != nil {
 		return fail(fmt.Errorf("initialize torrent imports: %w", err))
 	}

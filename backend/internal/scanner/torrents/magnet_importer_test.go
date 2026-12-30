@@ -41,7 +41,7 @@ func TestMagnetImporterCompletesAndPersistsJob(t *testing.T) {
 	contents, magnet := magnetFixture(t)
 	root := t.TempDir()
 	manager, err := NewImporter(
-		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &scanControllerStub{},
+		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &scanControllerStub{}, registeredSources{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestMagnetImporterResumesInterruptedMetadataFetch(t *testing.T) {
 	started := make(chan struct{})
 	first, err := NewImporter(
 		context.Background(), root,
-		&magnetFetcherStub{block: true, started: started}, nil, &scanControllerStub{},
+		&magnetFetcherStub{block: true, started: started}, nil, &scanControllerStub{}, registeredSources{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestMagnetImporterResumesInterruptedMetadataFetch(t *testing.T) {
 	first.Close()
 
 	second, err := NewImporter(
-		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &scanControllerStub{},
+		context.Background(), root, &magnetFetcherStub{contents: contents}, nil, &scanControllerStub{}, registeredSources{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestReviewedMagnetResumesWithOnlyHashAndVerifiedContents(t *testing.T) {
 		root := t.TempDir()
 		scans := &scanControllerStub{}
 		started := make(chan struct{})
-		first, err := NewImporter(t.Context(), root, nil, &magnetFetcherStub{block: true, started: started}, scans)
+		first, err := NewImporter(t.Context(), root, nil, &magnetFetcherStub{block: true, started: started}, scans, registeredSources{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +173,7 @@ func TestReviewedMagnetResumesWithOnlyHashAndVerifiedContents(t *testing.T) {
 			data = []byte("different metadata")
 			want = domain.SourceImportStateFailed
 		}
-		second, err := NewImporter(t.Context(), root, nil, &magnetFetcherStub{contents: data}, scans)
+		second, err := NewImporter(t.Context(), root, nil, &magnetFetcherStub{contents: data}, scans, registeredSources{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,6 +28,8 @@ type magnetMetadataFetcher interface {
 }
 
 type importRecord struct {
+	// Derived from verified metainfo. Never copy file paths into the journal.
+	keys   []string
 	Import domain.SourceImport `json:"import"`
 	URI    string              `json:"uri,omitempty"`
 	File   *ports.SourceReview `json:"file,omitempty"`
@@ -42,6 +45,7 @@ type Importer struct {
 	fetcher         magnetMetadataFetcher
 	reviewedFetcher magnetMetadataFetcher
 	scans           scanController
+	catalog         ports.SourceRegistry
 
 	mu   sync.Mutex
 	jobs map[string]importRecord
@@ -52,12 +56,15 @@ func NewImporter(
 	ctx context.Context,
 	root string,
 	fetcher, reviewedFetcher magnetMetadataFetcher,
-	scans scanController,
+	scans scanController, catalog ports.SourceRegistry,
 ) (*Importer, error) {
+	if catalog == nil {
+		return nil, errors.New("torrent imports require a source registry")
+	}
 	workerContext, cancel := context.WithCancel(ctx)
 	manager := &Importer{
 		ctx: workerContext, cancel: cancel, root: root,
-		fetcher: fetcher, reviewedFetcher: reviewedFetcher, scans: scans,
+		fetcher: fetcher, reviewedFetcher: reviewedFetcher, scans: scans, catalog: catalog,
 		jobs: make(map[string]importRecord),
 	}
 	if err := manager.load(); err != nil {
@@ -107,9 +114,25 @@ func (m *Importer) ImportURI(ctx context.Context, uri string, review *ports.Sour
 		return domain.SourceImport{}, err
 	}
 	if existing, ok := m.jobs[id]; ok && existing.Import.State != domain.SourceImportStateFailed &&
-		(existing.Import.State != domain.SourceImportStateReady || existing.File == nil || m.verifySaved(existing) == nil) {
+		(existing.Import.State != domain.SourceImportStateReady || m.verifySaved(existing) == nil) {
 		if review != nil && (existing.Review == nil || *existing.Review != *review) && (existing.File == nil || *existing.File != *review) {
 			return domain.SourceImport{}, ports.ErrMetadataMismatch
+		}
+		if existing.Import.State == domain.SourceImportStateReady {
+			err := m.checkCatalog(ctx, existing)
+			if err == nil {
+				return existing.Import, nil
+			}
+			if !errors.Is(err, errMissingSources) {
+				return domain.SourceImport{}, fmt.Errorf("%w: %w", ports.ErrImportRegistration, err)
+			}
+			existing.Import.State = domain.SourceImportStateScanning
+			existing.Import.UpdatedAt = now
+			existing.Import.Warnings = 0
+			if err := m.storeLocked(existing); err != nil {
+				return domain.SourceImport{}, err
+			}
+			m.startLocked(existing)
 		}
 		return existing.Import, nil
 	}
@@ -163,10 +186,9 @@ func (m *Importer) startLocked(record importRecord) {
 }
 
 func (m *Importer) run(record importRecord) {
-	id := record.Import.ID
 	if record.File != nil {
 		if err := m.verifySaved(record); err != nil {
-			m.fail(id, err)
+			m.fail(record, err)
 			return
 		}
 	} else {
@@ -174,12 +196,12 @@ func (m *Importer) run(record importRecord) {
 		record, err = m.fetchAndSave(record)
 		if err != nil {
 			if m.ctx.Err() == nil {
-				m.fail(id, err)
+				m.fail(record, err)
 			}
 			return
 		}
 	}
-	if errors.Is(m.scan(record), scanner.ErrScanInProgress) {
+	if errors.Is(m.scan(&record), scanner.ErrScanInProgress) {
 		m.retryScan(record)
 	}
 }
@@ -219,19 +241,33 @@ func (m *Importer) fetchAndSave(record importRecord) (importRecord, error) {
 	return file, m.save(file, contents)
 }
 
-func (m *Importer) fail(id string, cause error) {
+// Do not expose scanner paths, tracker parameters or database errors.
+func importError(cause error) string {
+	switch {
+	case errors.Is(cause, errSkippedTorrent):
+		return "scanner skipped this torrent"
+	case errors.Is(cause, errMissingSources):
+		return "some imported files are missing from the catalog"
+	case errors.Is(cause, errCatalogCheck):
+		return "could not verify the imported files in the catalog"
+	case errors.Is(cause, ports.ErrNoAudioFiles):
+		return "torrent contains no supported audio files"
+	case errors.Is(cause, ports.ErrMetadataMismatch):
+		return "metadata changed, preview the offer again"
+	case errors.Is(cause, os.ErrNotExist):
+		return "saved torrent metadata is missing"
+	default:
+		return "could not import torrent metadata"
+	}
+}
+
+func (m *Importer) fail(record importRecord, cause error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	record := m.jobs[id]
 	record.Import.State = domain.SourceImportStateFailed
-	record.Import.Error = "could not import torrent metadata"
-	if errors.Is(cause, ports.ErrMetadataMismatch) {
-		record.Import.Error = "metadata changed, preview the offer again"
-	} else if errors.Is(cause, os.ErrNotExist) {
-		record.Import.Error = "saved torrent metadata is missing"
-	}
+	record.Import.Error = importError(cause)
 	record.Import.UpdatedAt = time.Now().UTC()
-	m.jobs[id] = record
+	m.jobs[record.Import.ID] = record
 	_ = m.persistLocked(record)
 }
 
@@ -271,8 +307,11 @@ func (m *Importer) load() error {
 		if record.Import.State == domain.SourceImportStateScanning || record.Import.State == domain.SourceImportStateReady {
 			legacy := record.File == nil
 			if err := m.reconcileSaved(&record); err != nil {
+				if m.ctx.Err() != nil {
+					return m.ctx.Err()
+				}
 				record.Import.State = domain.SourceImportStateFailed
-				record.Import.Error = "saved metadata missing or changed"
+				record.Import.Error = importError(err)
 				record.Import.UpdatedAt = time.Now().UTC()
 			}
 			if legacy && record.File != nil || record.Import.State == domain.SourceImportStateFailed {
@@ -289,30 +328,43 @@ func (m *Importer) load() error {
 func (m *Importer) reconcileSaved(record *importRecord) error {
 	// Older magnet jobs only recorded the URI. Their scanning state could
 	// precede the file write, so only those jobs may need another fetch.
-	if record.File == nil {
-		id := record.Import.ID
-		data, err := os.ReadFile(filepath.Join(m.root, id+".torrent"))
-		if os.IsNotExist(err) && record.Import.State == domain.SourceImportStateScanning {
-			return nil
-		}
-		if err != nil {
+	id := record.Import.ID
+	f, err := os.Open(filepath.Join(m.root, id+".torrent"))
+	if os.IsNotExist(err) && record.File == nil && record.Import.State == domain.SourceImportStateScanning {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, ports.MaxTorrentMetadataBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > ports.MaxTorrentMetadataBytes {
+		return ports.ErrMetadataTooLarge
+	}
+	review := record.File
+	if review == nil {
+		review = record.Review
+	}
+	var kind domain.ContentKind
+	if review != nil {
+		kind = review.ContentKind
+	}
+	file, err := fileRecord(data, kind)
+	if err != nil || file.Import.ID != id || (review != nil && review.Digest != file.File.Digest) {
+		return ports.ErrMetadataMismatch
+	}
+	record.keys = file.keys
+	record.File, record.URI, record.Review = file.File, "", nil
+	record.Import.Tracks, record.Import.Name = file.Import.Tracks, file.Import.Name
+	if record.Import.State == domain.SourceImportStateReady {
+		if err := m.verifyKind(*record); err != nil {
 			return err
 		}
-		var kind domain.ContentKind
-		if record.Review != nil {
-			kind = record.Review.ContentKind
-		}
-		file, err := fileRecord(data, kind)
-		if err != nil || file.Import.ID != id || (record.Review != nil && record.Review.Digest != file.File.Digest) {
-			return ports.ErrMetadataMismatch
-		}
-		record.File, record.URI, record.Review = file.File, "", nil
-		record.Import.Tracks, record.Import.Name = file.Import.Tracks, file.Import.Name
+		return m.checkCatalog(m.ctx, *record)
 	}
-	if record.Import.State == domain.SourceImportStateReady {
-		return m.verifySaved(*record)
-	}
-	// Pending jobs verify their file in the worker immediately before scanning.
 	return nil
 }
 

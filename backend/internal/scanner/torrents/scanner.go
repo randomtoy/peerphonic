@@ -88,7 +88,7 @@ func (s *Scanner) Scan(ctx context.Context) (scanner.Report, error) {
 			if s.extractor != nil {
 				if cachedPath, ok := s.provider.CachedPath(track.Ref, track.Track.Size); ok {
 					if err := scanner.EnrichTrack(ctx, &track.Track, cachedPath, s.extractor, s.artwork); err != nil {
-						warnings = append(warnings, scanner.Warning{Path: cachedPath, Err: err})
+						warnings = append(warnings, scanner.Warning{Path: path, Err: fmt.Errorf("enrich cached track %q: %w", cachedPath, err)})
 					}
 				}
 			}

@@ -11,6 +11,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	torrentprovider "github.com/randomtoy/peerphonic/backend/internal/adapters/providers/torrent"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/storage/sqlite"
+	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 	"github.com/randomtoy/peerphonic/backend/internal/scanner"
 )
 
@@ -23,9 +24,20 @@ func (s *scanControllerStub) ScanNow(context.Context) (scanner.Report, error) {
 	return scanner.Report{}, nil
 }
 
+type registeredSources struct{}
+
+func (registeredSources) HasSourceKeys(context.Context, string, []string) (bool, error) {
+	return true, nil
+}
+
 func testImporter(t *testing.T, root string, scans scanController) *Importer {
 	t.Helper()
-	m, err := NewImporter(t.Context(), root, nil, nil, scans)
+	return testImporterWithCatalog(t, root, scans, registeredSources{})
+}
+
+func testImporterWithCatalog(t *testing.T, root string, scans scanController, catalog ports.SourceRegistry) *Importer {
+	t.Helper()
+	m, err := NewImporter(t.Context(), root, nil, nil, scans, catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +128,7 @@ func TestImportReportsSkippedRegistrationAndAllowsRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer catalog.Close()
-	importer := testImporter(t, root, scanner.NewManager(ctx, New(root, catalog, provider)))
+	importer := testImporterWithCatalog(t, root, scanner.NewManager(ctx, New(root, catalog, provider)), catalog)
 	fixture := filepath.Join(t.TempDir(), "single.torrent")
 	writeTorrent(t, fixture, metainfo.Info{
 		Name: "Song.mp3", Length: 5, PieceLength: 16384, Pieces: make([]byte, 20),
@@ -142,14 +154,18 @@ func TestImportReportsSkippedRegistrationAndAllowsRetry(t *testing.T) {
 		t.Fatalf("import with blocked migration = %v, want registration failure", err)
 	}
 
+	job := waitForImportState(t, importer, "failed")
+	if job.Warnings != 1 || job.Error != "scanner skipped this torrent" {
+		t.Fatalf("skipped registration: %+v", job)
+	}
 	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "unrelated.torrent"), []byte("invalid"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := importer.Import(ctx, bytes.NewReader(data), ""); err != nil {
-		t.Fatalf("retry with unrelated warning: %v", err)
+	if result, err := importer.Import(ctx, bytes.NewReader(data), ""); err != nil || result.Warnings != 0 {
+		t.Fatalf("retry with unrelated warning: %+v, %v", result, err)
 	}
 	if _, err := catalog.Track(ctx, preview.Tracks[0].Track.ID); err != nil {
 		t.Fatalf("find previewed track after import: %v", err)

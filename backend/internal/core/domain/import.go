@@ -19,6 +19,7 @@ type SourceImport struct {
 	Name      string
 	SourceID  string
 	Tracks    int
+	Warnings  int
 	State     SourceImportState
 	Error     string
 	CreatedAt time.Time

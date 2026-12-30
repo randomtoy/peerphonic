@@ -2,10 +2,14 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 )
+
+// ErrImportRegistration means metadata was saved but the catalog could not be verified.
+var ErrImportRegistration = errors.New("could not verify imported sources in the catalog")
 
 type SourceImportResult struct {
 	// JobID is set when the metadata was accepted for a deferred scan.
@@ -13,6 +17,7 @@ type SourceImportResult struct {
 	SourceID string
 	Name     string
 	Tracks   int
+	Warnings int
 }
 
 type SourceImporter interface {

@@ -127,7 +127,7 @@ func TestMagnetScanRestartsWithoutFetchingAgain(t *testing.T) {
 	data, magnet := magnetFixture(t)
 	scans := &busyScanner{}
 	scans.busy.Store(true)
-	first, err := NewImporter(t.Context(), root, &magnetFetcherStub{contents: data}, nil, scans)
+	first, err := NewImporter(t.Context(), root, &magnetFetcherStub{contents: data}, nil, scans, registeredSources{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestResumedImportPreservesLocalTrackAndUserData(t *testing.T) {
 	}
 	defer catalog.Close()
 	manager := scanner.NewManager(ctx, New(root, catalog, torrentprovider.New()))
-	second := testImporter(t, root, manager)
+	second := testImporterWithCatalog(t, root, manager, catalog)
 	defer second.Close()
 	waitForImportState(t, second, domain.SourceImportStateReady)
 	if _, err := second.Import(ctx, bytes.NewReader(data), domain.ContentMusic); err != nil {
