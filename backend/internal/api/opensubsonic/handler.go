@@ -145,9 +145,11 @@ func (h *Handler) playerRequest(r *http.Request, endpoint string) bool {
 	switch endpoint {
 	case "getCoverArt", "stream":
 		return r.Method == http.MethodGet || r.Method == http.MethodHead
-	case "search3", "getAlbumList2", "getAlbum", "getStarred2":
+	case "search3", "getAlbumList2", "getAlbum", "getStarred2", "getPlaylist", "getPlayQueue":
 		return r.Method == http.MethodGet && r.Header.Get("X-Peerphonic-Player") == "1"
-	case "star", "unstar":
+	case "getPlaylists":
+		return r.Method == http.MethodGet && !r.Form.Has("username") && r.Header.Get("X-Peerphonic-Player") == "1"
+	case "star", "unstar", "createPlaylist", "updatePlaylist", "deletePlaylist", "savePlayQueue":
 		return r.Method == http.MethodPost && r.Header.Get("X-Peerphonic-Player") == "1"
 	}
 	return false
@@ -164,6 +166,10 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if h.playerRequest(request, endpoint) {
 		writer.Header().Set("Cache-Control", "private, no-store")
 		user, authenticated = h.playerUser(request)
+		// A different tab can replace the host cookie while this player is still open.
+		if expected := request.Form.Get("playerUser"); expected != "" && expected != user.Username {
+			authenticated = false
+		}
 	} else {
 		var err error
 		user, err = h.authenticate(request)

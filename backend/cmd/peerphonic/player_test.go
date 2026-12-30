@@ -41,6 +41,9 @@ func TestPlayerSession(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(method, url, strings.NewReader(body))
 		r.Header.Set("Sec-Fetch-Site", site)
+		if method == "POST" && strings.HasPrefix(url, "/rest/") {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
 		if header {
 			r.Header.Set("X-Peerphonic-Player", "1")
 		}
@@ -96,10 +99,52 @@ func TestPlayerSession(t *testing.T) {
 	request("GET", "/rest/star?id="+id, "", origin, true, 401)
 	request("POST", "/rest/star?id="+id, "", origin, false, 401)
 	request("POST", "/rest/star?id="+id, "", origin, true, 200)
+	for _, action := range []string{"createPlaylist", "updatePlaylist", "deletePlaylist", "savePlayQueue"} {
+		request("GET", "/rest/"+action, "", origin, true, 401)
+		request("POST", "/rest/"+action, "", origin, false, 401)
+		request("POST", "/rest/"+action, "", "same-site", true, 401)
+	}
+	request("GET", "/rest/getPlaylists?username=bob", "", origin, true, 401)
+	request("POST", "/rest/savePlayQueue", "playerUser=bob", origin, true, 401)
+	created := request("POST", "/rest/createPlaylist?f=json", "name=Mix&songId="+id, origin, true, 200)
+	var data struct {
+		Response struct {
+			Playlist struct{ ID string } `json:"playlist"`
+			Queue    struct {
+				Current  string
+				Position int
+				Entry    []struct{ ID string }
+			} `json:"playQueue"`
+		} `json:"subsonic-response"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &data); err != nil || data.Response.Playlist.ID == "" {
+		t.Fatal(created.Body.String())
+	}
+	listID := data.Response.Playlist.ID
+	request("POST", "/rest/updatePlaylist", "playlistId="+listID+"&name=Live&songIdToAdd="+id, origin, true, 200)
+	list := request("GET", "/rest/getPlaylist?f=json&id="+listID, "", origin, true, 200)
+	if !strings.Contains(list.Body.String(), `"songCount":2`) || !strings.Contains(list.Body.String(), `"name":"Live"`) {
+		t.Fatal(list.Body.String())
+	}
+	request("POST", "/rest/savePlayQueue", "playerUser=alice&id="+id+"&id="+id+"&current="+id+"&position=12345", origin, true, 200)
 	request("DELETE", session, "", "cross-site", true, 403)
 	request("DELETE", session, "", origin, true, 204)
 	request("GET", stream, "", origin, false, 401)
 	cookie = request("POST", session, login, origin, true, 200).Result().Cookies()[0]
+	saved := request("GET", "/rest/getPlayQueue?f=json", "", origin, true, 200)
+	if err := json.Unmarshal(saved.Body.Bytes(), &data); err != nil {
+		t.Fatal(err)
+	}
+	q := data.Response.Queue
+	if q.Current != id || q.Position != 12345 || len(q.Entry) != 2 || q.Entry[1].ID != id {
+		t.Fatal(saved.Body.String())
+	}
+	lists := request("GET", "/rest/getPlaylists?f=json", "", origin, true, 200)
+	if !strings.Contains(lists.Body.String(), listID) {
+		t.Fatal(lists.Body.String())
+	}
+	request("POST", "/rest/deletePlaylist", "id="+listID, origin, true, 200)
+	request("GET", "/rest/getPlaylist?id="+listID, "", origin, true, 404)
 	if err := app.catalog.UpdateUserPassword(context.Background(), "alice", []byte("changed"), []byte("changed")); err != nil {
 		t.Fatal(err)
 	}
