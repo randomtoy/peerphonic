@@ -308,17 +308,19 @@ function renderUsers(items, session) {
   }).join("");
 }
 
+const scanPendingMessage = "Metadata saved. The library scan will run automatically. See Recent imports for progress.";
+
 function renderImports(items) {
   elements.importCount.textContent = `${items.length} total`;
   elements.imports.replaceChildren();
   if (!items.length) {
-    elements.imports.append(empty("No magnet imports yet."));
+    elements.imports.append(empty("No imports yet."));
     return;
   }
   elements.imports.innerHTML = items.map((item) => {
     const labels = {
       fetching_metadata: "Fetching metadata",
-      scanning: "Scanning library",
+      scanning: "Scan pending",
       ready: "Ready",
       failed: "Failed",
     };
@@ -1319,13 +1321,15 @@ async function importPreview(selection) {
     const { state: importState, tracks } = receipt.import;
     preview.feedback.textContent = importState === "ready"
       ? `Source imported · ${tracks} audio track${tracks === 1 ? "" : "s"}. Audio is fetched on demand.`
-      : "Import started. See Recent magnet imports for progress.";
+      : importState === "scanning" ? scanPendingMessage : "Import started. See Recent imports for progress.";
   } catch (error) {
     if (selection !== previewSelection) return;
-    preview.importButton.hidden = true;
+    const retryable = !error.status || error.status >= 500;
+    preview.importButton.hidden = !retryable;
+    preview.importButton.disabled = !retryable;
     preview.feedback.classList.add("error");
     preview.feedback.textContent = error.status === 404 ? "Search expired. Start a new search." :
-      error.status ? error.message : "Import status unknown. Check Sources before trying again.";
+      retryable ? "Could not confirm the import. You can safely retry this selection." : error.message;
     preview.again.hidden = error.status !== 409;
   }
 }
@@ -1595,13 +1599,14 @@ elements.magnetForm.addEventListener("submit", async (event) => {
   elements.importMessage.className = "form-message";
   elements.importMessage.textContent = "Adding magnet…";
   try {
-    await api("/api/v1/torrents/magnet", {
+    const job = await api("/api/v1/torrents/magnet", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ magnet: elements.magnetURI.value }),
     });
     elements.magnetForm.reset();
-    elements.importMessage.textContent = "Magnet accepted. Metadata retrieval is running in the background.";
+    elements.importMessage.textContent = job.state === "ready" ? "Source already imported."
+      : job.state === "scanning" ? scanPendingMessage : "Magnet accepted. See Recent imports for progress.";
     await refresh();
   } catch (error) {
     elements.importMessage.className = "form-message error";
@@ -1626,7 +1631,8 @@ elements.torrentForm.addEventListener("submit", async (event) => {
       body: file,
     });
     elements.torrentForm.reset();
-    elements.importMessage.textContent = `Imported ${result.name || file.name} (${result.tracks || 0} tracks).`;
+    elements.importMessage.textContent = result.jobId ? scanPendingMessage
+      : `Imported ${result.name || file.name} (${result.tracks || 0} tracks).`;
     await refresh();
   } catch (error) {
     elements.importMessage.className = "form-message error";

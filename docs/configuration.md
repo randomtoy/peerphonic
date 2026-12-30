@@ -319,8 +319,15 @@ with `sources.manage`. Only the three IDs from confirmation are accepted.
 The server checks the current settings version and imports the verified
 metadata from the session. It does not retrieve the offer again. HTTP 201
 returns `import.sourceId`, `import.tracks` and `import.state` after the scan.
-HTTP 409 indicates a stale or unconfirmed selection, a settings change or a
-busy scanner. A busy scanner can leave saved metadata awaiting a scan.
+If the scanner is busy, the server saves the metadata and returns HTTP 202
+with `import.state` set to `scanning` and an `import.jobId`. It retries the
+scan automatically. HTTP 409 indicates a stale or unconfirmed selection, a
+settings change or a conflicting import for the same source.
+
+If a response is lost, resend the same three IDs within the same search
+session. The server rechecks access and settings and returns the original
+receipt. For current status, match the job ID against `id` in
+`GET /api/v1/imports`. This list survives restarts. Search sessions do not.
 
 A completed magnet preview normally supplies the same bytes as a torrent
 file. If a confirmed magnet has only its reference and review digest left,
@@ -332,6 +339,13 @@ through this endpoint.
 The confirmed type is stored in a `.kind` file next to the torrent metadata
 and returned as `contentKind` by `GET /api/v1/torrents`. Manual uploads and
 magnet submissions remain available and do not reset an existing type.
+
+File uploads and magnets share one job per source in the torrent directory
+under `imports/`. A deferred manual file upload returns HTTP 202 with a
+top-level `jobId`. After a restart, Peerphonic checks the saved file against
+its digest and the confirmed type, then resumes pending scans without
+fetching metadata again. Missing or changed files are reported as failed.
+Removing a source through Peerphonic clears its job.
 
 ## Soulseek and slskd
 

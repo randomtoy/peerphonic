@@ -112,8 +112,13 @@ the scan running.
 
 The source list shows the confirmed content type. Tracks are catalogued
 before playback requests audio. An imported source may have no available
-peers. If a scan is already running, the metadata can be saved before the
-scan starts. Run **Scan now** when the current scan finishes.
+peers.
+
+If the scanner is busy, Peerphonic saves the metadata and retries the scan
+automatically. Follow progress under **Sources → Recent imports**. Pending
+scans resume after a restart. If the connection drops while importing,
+you can select **Import to library** again in the same preview. Peerphonic
+returns the original result without starting a second import.
 
 Use **Filters** to narrow the current results by content type, collection,
 indexer, format, size, year, author, series, seeders or freeleech. Enter
