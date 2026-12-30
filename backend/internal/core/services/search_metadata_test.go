@@ -31,7 +31,9 @@ func metadataSession(t *testing.T, resolve func(context.Context, domain.OfferRef
 			item := func(result string) domain.DiscoveredCollection {
 				return domain.DiscoveredCollection{ID: result, Offers: []domain.SourceOffer{{Ref: domain.OfferRef{Provider: "test", ConnectionID: ManagedJackettID, IndexerID: id, Key: "private-" + id}}}}
 			}
-			return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{item("same"), item("other")}}, nil
+			other := item("other")
+			other.ContentKind = domain.ContentMusic
+			return ports.CollectionSearchPage{Collections: []domain.DiscoveredCollection{item("same"), other}}, nil
 		}
 	}
 	m, owner := sessionsWithProvider(t, []string{"first", "second"}, metadataIndexers{indexers, resolve})

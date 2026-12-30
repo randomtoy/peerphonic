@@ -147,3 +147,39 @@ func TestConfirmationInvalidatesOnlyChangedMetadata(t *testing.T) {
 		}
 	})
 }
+
+func TestConfirmationCanRetryCancelledCheckWithoutChangingKnownType(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		m, owner, v := metadataSession(t, func(ctx context.Context, ref domain.OfferRef) (ports.OfferMetadata, error) {
+			calls++
+			if calls == 2 {
+				<-ctx.Done()
+			}
+			return ports.OfferMetadata{Torrent: []byte("valid")}, nil
+		})
+		m.previewer = previewFetcher(nil)
+		id := v.Results[1].Offers[0].ID
+		view, err := m.Preview(t.Context(), owner, v.ID, "other", id, false)
+		if err != nil || view.ContentKind != domain.ContentMusic {
+			t.Fatalf("known type: %+v, %v", view, err)
+		}
+		if _, err := m.ConfirmPreview(t.Context(), owner, v.ID, "other", id, view.PreviewID, domain.ContentAudiobook); !errors.Is(err, ErrPreviewContentKind) {
+			t.Fatal("changed the reviewed content type")
+		}
+		confirm := func(ctx context.Context) (MetadataReceipt, error) {
+			return m.ConfirmPreview(ctx, owner, v.ID, "other", id, view.PreviewID, "")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { _, err := confirm(ctx); done <- err }()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("confirmation after cancellation: %v", err)
+		}
+		if got, err := confirm(t.Context()); err != nil || !got.Confirmed || got.ContentKind != domain.ContentMusic || calls != 3 {
+			t.Fatalf("retry: %+v, %v", got, err)
+		}
+	})
+}
