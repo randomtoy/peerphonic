@@ -169,10 +169,11 @@ func TestStreamRefreshesUnavailableDiscoveredSources(t *testing.T) {
 	}
 	discovery := services.NewDiscoveryService(provider, catalog)
 	streams := services.NewStreamingService(catalog, provider)
-	handler := NewHandlerWithAuthenticatorAndDiscovery(
+	handler := NewClientHandler(
 		catalog, streams, nil, permissionAuthenticator{user: domain.User{
 			Role: domain.UserRoleUser, Permissions: []domain.Permission{domain.PermissionSoulseekClient},
-		}}, discovery,
+		}},
+		services.NewUnifiedSearchService(catalog, services.SoulseekClientSearch(discovery)), discovery, nil,
 	)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
@@ -548,9 +549,10 @@ func TestStreamTranscodesRequestedMP3ForAmperfyDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcoder := &transcoderStub{}
-	handler := NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
+	handler := NewClientHandler(
 		catalog, services.NewStreamingService(catalog, provider), nil,
-		permissionAuthenticator{user: domain.User{Role: domain.UserRoleUser}}, nil, transcoder,
+		permissionAuthenticator{user: domain.User{Role: domain.UserRoleUser}},
+		services.NewUnifiedSearchService(catalog), nil, transcoder,
 	)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
@@ -588,9 +590,10 @@ func TestCachedTranscodeSupportsHTTPRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcoder := &transcoderStub{cached: true}
-	handler := NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
+	handler := NewClientHandler(
 		catalog, services.NewStreamingService(catalog, provider), nil,
-		permissionAuthenticator{user: domain.User{Role: domain.UserRoleUser}}, nil, transcoder,
+		permissionAuthenticator{user: domain.User{Role: domain.UserRoleUser}},
+		services.NewUnifiedSearchService(catalog), nil, transcoder,
 	)
 	request := httptest.NewRequest(http.MethodGet,
 		"/rest/stream.view?u=listener&p=secret&id="+track.ID+"&format=mp3", nil)
@@ -1039,8 +1042,10 @@ func checkClientSearch(t *testing.T, search, play string) {
 	}
 	streams := services.NewStreamingService(catalog, localProvider, provider)
 
-	withoutPermission := NewHandlerWithAuthenticatorAndDiscovery(
-		catalog, streams, nil, permissionAuthenticator{user: domain.User{Role: domain.UserRoleUser}}, discovery,
+	clientSearch := services.NewUnifiedSearchService(catalog, services.SoulseekClientSearch(discovery))
+	withoutPermission := NewClientHandler(
+		catalog, streams, nil, permissionAuthenticator{user: domain.User{Role: domain.UserRoleUser}},
+		clientSearch, discovery, nil,
 	)
 	response := httptest.NewRecorder()
 	withoutPermission.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
@@ -1049,10 +1054,11 @@ func checkClientSearch(t *testing.T, search, play string) {
 		t.Fatalf("search without permission status = %d, body = %s", response.Code, response.Body.String())
 	}
 
-	withPermission := NewHandlerWithAuthenticatorAndDiscovery(
+	withPermission := NewClientHandler(
 		catalog, streams, nil, permissionAuthenticator{user: domain.User{
 			Role: domain.UserRoleUser, Permissions: []domain.Permission{domain.PermissionSoulseekClient},
-		}}, discovery,
+		}},
+		clientSearch, discovery, nil,
 	)
 	response = httptest.NewRecorder()
 	withPermission.ServeHTTP(response, httptest.NewRequest(http.MethodGet,

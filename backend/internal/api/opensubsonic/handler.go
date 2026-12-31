@@ -40,7 +40,8 @@ type Handler struct {
 	annotations *services.AnnotationService
 	playQueue   *services.PlayQueueService
 	auth        ports.Authenticator
-	discovery   sourceDiscovery
+	search      *services.UnifiedSearchService
+	discovery   *services.DiscoveryService
 	scans       scanController
 	transcoder  ports.AudioTranscoder
 }
@@ -55,13 +56,6 @@ type fixedAuthenticator struct {
 type scanController interface {
 	Start() bool
 	Status() scanner.Status
-}
-
-type sourceDiscovery interface {
-	Search(ctx context.Context, query domain.SearchQuery) ([]domain.TrackSource, error)
-	Add(ctx context.Context, id string) (domain.Track, error)
-	Refresh(ctx context.Context, track domain.Track) error
-	Result(id string) (domain.TrackSource, bool)
 }
 
 func NewHandler(
@@ -83,40 +77,24 @@ func NewHandlerWithAuthenticator(
 	authenticator ports.Authenticator,
 	scans ...scanController,
 ) http.Handler {
-	return NewHandlerWithAuthenticatorAndDiscovery(
-		catalog, streams, artwork, authenticator, nil, scans...,
+	return NewClientHandler(
+		catalog, streams, artwork, authenticator, services.NewUnifiedSearchService(catalog), nil, nil, scans...,
 	)
 }
 
-func NewHandlerWithAuthenticatorAndDiscovery(
+func NewClientHandler(
 	catalog ports.Catalog,
 	streams *services.StreamingService,
 	artwork *services.ArtworkService,
 	authenticator ports.Authenticator,
-	discovery *services.DiscoveryService,
-	scans ...scanController,
-) http.Handler {
-	return NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
-		catalog, streams, artwork, authenticator, discovery, nil, scans...,
-	)
-}
-
-func NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
-	catalog ports.Catalog,
-	streams *services.StreamingService,
-	artwork *services.ArtworkService,
-	authenticator ports.Authenticator,
+	search *services.UnifiedSearchService,
 	discovery *services.DiscoveryService,
 	transcoder ports.AudioTranscoder,
 	scans ...scanController,
 ) *Handler {
-	var source sourceDiscovery
-	if discovery != nil {
-		source = discovery
-	}
 	handler := &Handler{
 		catalog: catalog, streams: streams, artwork: artwork,
-		playlists: services.NewPlaylistService(catalog), auth: authenticator, discovery: source,
+		playlists: services.NewPlaylistService(catalog), auth: authenticator, search: search, discovery: discovery,
 		transcoder: transcoder,
 	}
 	if store, ok := catalog.(ports.MediaAnnotationStore); ok {
@@ -277,54 +255,82 @@ func (h *Handler) getUser(writer http.ResponseWriter, request *http.Request) {
 	}})
 }
 
-func (h *Handler) search2(writer http.ResponseWriter, request *http.Request) {
+func (h *Handler) clientSearch(writer http.ResponseWriter, request *http.Request) (services.ClientSearchResult, bool) {
 	if !request.Form.Has("query") {
 		h.writeError(writer, request, http.StatusBadRequest, 10, "Required parameter query is missing")
-		return
+		return services.ClientSearchResult{}, false
 	}
-	payload := &searchResult2{Artists: []artist{}, Albums: []child{}, Songs: []child{}}
 	if folderID := request.Form.Get("musicFolderId"); folderID != "" && folderID != musicFolderID {
-		h.write(writer, request, http.StatusOK, response{SearchResult2: payload})
-		return
+		return services.ClientSearchResult{}, true
 	}
 
 	artistOffset, artistCount, err := searchPageParameters(request, "artist")
 	if err != nil {
 		h.writeError(writer, request, http.StatusBadRequest, 10, err.Error())
-		return
+		return services.ClientSearchResult{}, false
 	}
 	albumOffset, albumCount, err := searchPageParameters(request, "album")
 	if err != nil {
 		h.writeError(writer, request, http.StatusBadRequest, 10, err.Error())
-		return
+		return services.ClientSearchResult{}, false
 	}
 	songOffset, songCount, err := searchPageParameters(request, "song")
 	if err != nil {
 		h.writeError(writer, request, http.StatusBadRequest, 10, err.Error())
-		return
+		return services.ClientSearchResult{}, false
 	}
 
-	result, err := h.catalog.Search(request.Context(), ports.CatalogSearch{
+	result, err := h.search.Search(request.Context(), authenticatedUser(request.Context()), ports.CatalogSearch{
 		Text: request.Form.Get("query"), ArtistOffset: artistOffset, ArtistCount: artistCount,
 		AlbumOffset: albumOffset, AlbumCount: albumCount, SongOffset: songOffset, SongCount: songCount,
 	})
 	if err != nil {
 		h.writeError(writer, request, http.StatusInternalServerError, 0, "Failed to search the music catalog")
+		return services.ClientSearchResult{}, false
+	}
+	return result, true
+}
+
+func (h *Handler) search2(writer http.ResponseWriter, request *http.Request) {
+	result, ok := h.clientSearch(writer, request)
+	if !ok {
 		return
 	}
+	payload := &searchResult2{Artists: []artist{}, Albums: []child{}, Songs: []child{}}
 	for _, item := range result.Artists {
 		payload.Artists = append(payload.Artists, artist{ID: item.ID, Name: item.Name})
 	}
 	for _, item := range result.Albums {
 		payload.Albums = append(payload.Albums, albumChild(item))
 	}
-	for _, item := range result.Songs {
-		payload.Songs = append(payload.Songs, trackChild(item))
-	}
-	for _, item := range h.externalSearchSongs(request, result.Songs, songCount) {
-		payload.Songs = append(payload.Songs, trackChild(item))
+	for _, hit := range result.Songs {
+		payload.Songs = append(payload.Songs, trackChild(hit.Track))
 	}
 	h.write(writer, request, http.StatusOK, response{SearchResult2: payload})
+}
+
+func (h *Handler) search3(writer http.ResponseWriter, request *http.Request) {
+	result, ok := h.clientSearch(writer, request)
+	if !ok {
+		return
+	}
+	payload := &searchResult3{
+		Artists: []artistID3{},
+		Albums:  []albumID3{},
+		Songs:   []child{},
+	}
+	for _, artist := range result.Artists {
+		payload.Artists = append(payload.Artists, artistID3{
+			ID: artist.ID, Name: artist.Name, AlbumCount: artist.AlbumCount,
+		})
+	}
+	for _, album := range result.Albums {
+		payload.Albums = append(payload.Albums, makeAlbumID3(album))
+	}
+	for _, hit := range result.Songs {
+		payload.Songs = append(payload.Songs, trackChild(hit.Track))
+	}
+	h.write(writer, request, http.StatusOK, response{SearchResult3: payload})
 }
 
 func (h *Handler) getCoverArt(writer http.ResponseWriter, request *http.Request) {
@@ -363,110 +369,8 @@ func (h *Handler) getCoverArt(writer http.ResponseWriter, request *http.Request)
 	http.ServeContent(writer, request, resolved.Name, resolved.ModTime, resolved.Content)
 }
 
-func (h *Handler) search3(writer http.ResponseWriter, request *http.Request) {
-	if !request.Form.Has("query") {
-		h.writeError(writer, request, http.StatusBadRequest, 10, "Required parameter query is missing")
-		return
-	}
-	payload := &searchResult3{
-		Artists: []artistID3{},
-		Albums:  []albumID3{},
-		Songs:   []child{},
-	}
-	if folderID := request.Form.Get("musicFolderId"); folderID != "" && folderID != musicFolderID {
-		h.write(writer, request, http.StatusOK, response{SearchResult3: payload})
-		return
-	}
-
-	artistOffset, artistCount, err := searchPageParameters(request, "artist")
-	if err != nil {
-		h.writeError(writer, request, http.StatusBadRequest, 10, err.Error())
-		return
-	}
-	albumOffset, albumCount, err := searchPageParameters(request, "album")
-	if err != nil {
-		h.writeError(writer, request, http.StatusBadRequest, 10, err.Error())
-		return
-	}
-	songOffset, songCount, err := searchPageParameters(request, "song")
-	if err != nil {
-		h.writeError(writer, request, http.StatusBadRequest, 10, err.Error())
-		return
-	}
-
-	result, err := h.catalog.Search(request.Context(), ports.CatalogSearch{
-		Text:         request.Form.Get("query"),
-		ArtistOffset: artistOffset, ArtistCount: artistCount,
-		AlbumOffset: albumOffset, AlbumCount: albumCount,
-		SongOffset: songOffset, SongCount: songCount,
-	})
-	if err != nil {
-		h.writeError(writer, request, http.StatusInternalServerError, 0, "Failed to search the music catalog")
-		return
-	}
-	for _, artist := range result.Artists {
-		payload.Artists = append(payload.Artists, artistID3{
-			ID: artist.ID, Name: artist.Name, AlbumCount: artist.AlbumCount,
-		})
-	}
-	for _, album := range result.Albums {
-		payload.Albums = append(payload.Albums, makeAlbumID3(album))
-	}
-	for _, song := range result.Songs {
-		payload.Songs = append(payload.Songs, trackChild(song))
-	}
-	for _, song := range h.externalSearchSongs(request, result.Songs, songCount) {
-		payload.Songs = append(payload.Songs, trackChild(song))
-	}
-	h.write(writer, request, http.StatusOK, response{SearchResult3: payload})
-}
-
-func (h *Handler) externalSearchSongs(
-	request *http.Request, local []domain.Track, requested int,
-) []domain.Track {
-	if !h.canUseClientDiscovery(request) || requested <= len(local) {
-		return nil
-	}
-	query := strings.TrimSpace(request.Form.Get("query"))
-	if length := len([]rune(query)); length < 3 || length > 200 {
-		return nil
-	}
-	remaining := requested - len(local)
-	searchLimit := min(max(remaining*4, remaining), 200)
-	results, err := h.discovery.Search(request.Context(), domain.SearchQuery{Text: query, Limit: searchLimit})
-	if err != nil {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(local)+remaining)
-	for _, track := range local {
-		seen[trackSearchIdentity(track)] = struct{}{}
-	}
-	remote := make([]domain.Track, 0, remaining)
-	for _, result := range results {
-		if result.Track.ID == "" || result.Availability.RequiresApproval {
-			continue
-		}
-		identity := trackSearchIdentity(result.Track)
-		if _, exists := seen[identity]; exists {
-			continue
-		}
-		seen[identity] = struct{}{}
-		remote = append(remote, result.Track)
-		if len(remote) == remaining {
-			break
-		}
-	}
-	return remote
-}
-
-func trackSearchIdentity(track domain.Track) string {
-	return strings.ToLower(strings.Join([]string{
-		strings.TrimSpace(track.Artist), strings.TrimSpace(track.Album), strings.TrimSpace(track.Title),
-	}, "\x00"))
-}
-
 func (h *Handler) canUseClientDiscovery(request *http.Request) bool {
-	return h.discovery != nil && authenticatedUser(request.Context()).HasPermission(domain.PermissionSoulseekClient)
+	return h.discovery != nil && h.search.CanSearch(authenticatedUser(request.Context()), h.discovery.Name())
 }
 
 func (h *Handler) discoveredResult(request *http.Request, id string) (domain.TrackSource, bool) {
