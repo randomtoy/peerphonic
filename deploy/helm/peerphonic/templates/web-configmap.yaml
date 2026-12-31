@@ -7,9 +7,9 @@ metadata:
     {{- include "peerphonic.labels" . | nindent 4 }}
 data:
   default.conf: |
-    # Never include query strings, basic auth or discovery identifiers in access logs.
+    # Never include query strings, basic auth or import identifiers in access logs.
     map $uri $peerphonic_route {
-        ~^/api/v1/(discovery|settings/discovery|imports|torrents)(/|$) /api/v1/discovery;
+        ~^/api/v1/(imports|torrents)(/|$) /api/v1/imports;
         default $uri;
     }
     log_format peerphonic '$remote_addr [$time_local] "$request_method $peerphonic_route" $status $body_bytes_sent';
