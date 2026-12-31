@@ -64,8 +64,7 @@ After the first login:
 
 1. Wait for the initial local-library scan to finish in **Sources**.
 2. Add the same server address and account to your OpenSubsonic client.
-3. Add `.torrent` files or magnets, or set up [torrent discovery](docs/user-guide.md#set-up-torrent-discovery)
-   to search Jackett or Prowlarr and preview results before importing.
+3. Add `.torrent` files or magnet links from the dashboard when needed.
 4. Configure slskd only if you want Soulseek search and downloads.
 5. Review **Activity** for remote download progress and **Cache** for retained media.
 

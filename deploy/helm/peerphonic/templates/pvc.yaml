@@ -42,23 +42,3 @@ spec:
     requests:
       storage: {{ .Values.music.persistence.size }}
 {{- end }}
-
-{{- if and .Values.jackett.enabled (not .Values.jackett.persistence.existingClaim) }}
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: {{ include "peerphonic.jackettClaimName" . }}
-  labels:
-    {{- include "peerphonic.labels" . | nindent 4 }}
-  annotations:
-    helm.sh/resource-policy: keep
-spec:
-  accessModes: [ReadWriteOnce]
-  {{- with .Values.jackett.persistence.storageClass }}
-  storageClassName: {{ . | quote }}
-  {{- end }}
-  resources:
-    requests:
-      storage: {{ .Values.jackett.persistence.size }}
-{{- end }}

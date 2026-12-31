@@ -3,7 +3,6 @@ package torrent
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -24,22 +23,6 @@ type Previewer struct {
 
 func NewPreviewer(p *Provider) *Previewer {
 	return &Previewer{provider: p, newClient: torrentclient.NewClient}
-}
-
-func (*Previewer) PreviewTorrent(data []byte) (ports.TorrentPreview, error) {
-	if len(data) > ports.MaxTorrentMetadataBytes {
-		return ports.TorrentPreview{}, ports.ErrMetadataTooLarge
-	}
-	catalog, err := ParseCatalog(bytes.NewReader(data))
-	switch {
-	case errors.Is(err, ports.ErrUnsafeMetadataPath):
-		return ports.TorrentPreview{}, ports.ErrUnsafeMetadataPath
-	case err != nil:
-		return ports.TorrentPreview{}, ports.ErrInvalidMetadata
-	case len(catalog.Tracks) == 0:
-		return ports.TorrentPreview{}, ports.ErrNoAudioFiles
-	}
-	return previewContents(catalog), nil
 }
 
 func (p *Previewer) FetchMagnetMetadata(ctx context.Context, uri string) ([]byte, error) {

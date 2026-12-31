@@ -12,3 +12,11 @@ type ManagedSource struct {
 	Paused      bool
 	Pinned      bool
 }
+
+type ContentKind string
+
+const (
+	ContentUnknown   ContentKind = "unknown"
+	ContentMusic     ContentKind = "music"
+	ContentAudiobook ContentKind = "audiobook"
+)

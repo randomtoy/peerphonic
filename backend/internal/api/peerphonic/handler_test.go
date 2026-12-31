@@ -664,13 +664,10 @@ func TestRegistrationFailureDoesNotLeakCatalogErrors(t *testing.T) {
 	handler := NewHandler(nil, &sourceImporterStub{err: err}, nil, nil, nil, nil, "alice", "secret")
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/torrents", strings.NewReader("torrent"))
 	request.SetBasicAuth("alice", "secret")
-	upload, discovery := httptest.NewRecorder(), httptest.NewRecorder()
-	handler.ServeHTTP(upload, request)
-	writeMetadataReceipt(discovery, services.MetadataReceipt{}, err, true)
-	for _, response := range []*httptest.ResponseRecorder{upload, discovery} {
-		if response.Code != http.StatusInternalServerError || strings.TrimSpace(response.Body.String()) != ports.ErrImportRegistration.Error() {
-			t.Fatalf("registration error: %d %q", response.Code, response.Body.String())
-		}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusInternalServerError || strings.TrimSpace(response.Body.String()) != ports.ErrImportRegistration.Error() {
+		t.Fatalf("registration error: %d %q", response.Code, response.Body.String())
 	}
 }
 

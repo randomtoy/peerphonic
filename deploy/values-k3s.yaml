@@ -96,19 +96,6 @@ postgresql:
         cpu: 500m
         memory: 512Mi
 
-jackett:
-  enabled: true
-  persistence:
-    storageClass: local-path
-    size: 1Gi
-  resources:
-    requests:
-      cpu: 50m
-      memory: 128Mi
-    limits:
-      cpu: "1"
-      memory: 512Mi
-
 slskd:
   enabled: true
   remoteConfiguration: true

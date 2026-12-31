@@ -11,8 +11,6 @@ import (
 
 	authadapter "github.com/randomtoy/peerphonic/backend/internal/adapters/auth"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/blob/filesystem"
-	"github.com/randomtoy/peerphonic/backend/internal/adapters/discovery/jackett"
-	"github.com/randomtoy/peerphonic/backend/internal/adapters/discovery/torznab"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/metadata"
 	"github.com/randomtoy/peerphonic/backend/internal/adapters/providers/local"
 	soulseekprovider "github.com/randomtoy/peerphonic/backend/internal/adapters/providers/soulseek"
@@ -22,7 +20,6 @@ import (
 	"github.com/randomtoy/peerphonic/backend/internal/api/opensubsonic"
 	"github.com/randomtoy/peerphonic/backend/internal/api/peerphonic"
 	"github.com/randomtoy/peerphonic/backend/internal/config"
-	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 	"github.com/randomtoy/peerphonic/backend/internal/core/services"
 	"github.com/randomtoy/peerphonic/backend/internal/observability"
@@ -32,14 +29,11 @@ import (
 )
 
 type application struct {
-	searches            *services.SearchSessions
-	newCollectionSearch func(domain.User, domain.CollectionSearchQuery) (*services.CollectionSearch, error)
-	discoveryChecks     *services.DiscoveryChecks
-	handler             http.Handler
-	catalog             metadataCatalog
-	torrentProvider     *torrentprovider.Provider
-	soulseekProvider    *soulseekprovider.Client
-	torrentImporter     *torrentscanner.Importer
+	handler          http.Handler
+	catalog          metadataCatalog
+	torrentProvider  *torrentprovider.Provider
+	soulseekProvider *soulseekprovider.Client
+	torrentImporter  *torrentscanner.Importer
 }
 
 type metadataCatalog interface {
@@ -52,7 +46,6 @@ type metadataCatalog interface {
 	ports.MediaAnnotationStore
 	ports.PlayQueueStore
 	ports.UserStore
-	ports.DiscoverySettingsStore
 	ports.TransferLimitStore
 	ports.TrackPinStore
 	ports.AuditStore
@@ -266,27 +259,6 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/ready", peerphonic.NewReadinessHandler(catalog))
 	mux.Handle("/api/v1/metrics", peerphonic.NewMetricsHandler(httpMetrics, userService))
-	var managedJackett *services.ManagedJackett
-	var trackerTest func(context.Context, string) ports.DiscoveryState
-	if cfg.JackettEnabled {
-		admin := jackett.New(cfg.JackettURL)
-		trackerTest = admin.Test
-		managedJackett = &services.ManagedJackett{
-			Admin: admin,
-			URL:   cfg.JackettURL, TimeoutSeconds: cfg.JackettTimeoutSeconds, Key: cfg.JackettKey,
-		}
-	}
-	discoveryClient := torznab.NewWithTrackerTest(trackerTest)
-	discoveryChecks := services.NewDiscoveryChecks(ctx, discoveryClient)
-	discoverySettings := services.NewDiscoverySettingsService(catalog, credentialCodec, managedJackett, discoveryChecks)
-	newCollectionSearch := func(actor domain.User, query domain.CollectionSearchQuery) (*services.CollectionSearch, error) {
-		return services.NewCollectionSearch(discoverySettings, discoveryClient.NewSearch(), actor, query)
-	}
-	searches := services.NewSearchSessions(ctx, newCollectionSearch, previewer, catalog, services.DiscoveryImporters{
-		Files: torrentImporter, URIs: torrentImporter,
-	})
-	peerphonic.RegisterDiscoverySearches(mux, searches, userService)
-	peerphonic.RegisterDiscoverySettings(mux, discoverySettings, userService)
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))
 	playerSessions := peerphonic.NewPlayerSessions(userService, catalog)
 	mux.Handle("/api/v1/player/session", playerSessions)
@@ -304,22 +276,13 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		time.Duration(cfg.AuthBlockSeconds)*time.Second,
 	)
 	return &application{
-		newCollectionSearch: newCollectionSearch,
-		searches:            searches,
-		discoveryChecks:     discoveryChecks,
-		handler:             httpMetrics.Wrap(audit.Wrap(authLimiter.Wrap(mux))), catalog: catalog, torrentProvider: torrentProvider,
+		handler: httpMetrics.Wrap(audit.Wrap(authLimiter.Wrap(mux))), catalog: catalog, torrentProvider: torrentProvider,
 		soulseekProvider: soulseekClient, torrentImporter: torrentImporter,
 	}, nil
 }
 
 func (a *application) Close() error {
 	var closeErrors []error
-	if a.searches != nil {
-		a.searches.Close()
-	}
-	if a.discoveryChecks != nil {
-		a.discoveryChecks.Close()
-	}
 	if a.torrentImporter != nil {
 		a.torrentImporter.Close()
 	}

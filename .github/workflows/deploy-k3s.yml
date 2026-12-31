@@ -122,21 +122,15 @@ jobs:
           ADMIN_PASSWORD: ${{ secrets.PEERPHONIC_ADMIN_PASSWORD }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
-          JACKETT_API_KEY: ${{ secrets.JACKETT_API_KEY }}
           SLSKD_API_KEY: ${{ secrets.SLSKD_API_KEY }}
           SLSKD_WEB_PASSWORD: ${{ secrets.SLSKD_WEB_PASSWORD }}
           SOULSEEK_USERNAME: ${{ secrets.SOULSEEK_USERNAME }}
           SOULSEEK_PASSWORD: ${{ secrets.SOULSEEK_PASSWORD }}
           GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
         run: |
-          if [[ ! "$JACKETT_API_KEY" =~ ^[0-9a-fA-F]{32}$ ]]; then
-            echo "JACKETT_API_KEY must contain 32 hexadecimal characters" >&2
-            exit 1
-          fi
           kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
           database_url="postgres://peerphonic:${POSTGRES_PASSWORD}@peerphonic-postgresql:5432/peerphonic?sslmode=disable"
-          printf '%s' "$JACKETT_API_KEY" | kubectl create secret generic peerphonic-auth -n "$NAMESPACE" \
-            --from-file=jackett-api-key=/dev/stdin \
+          kubectl create secret generic peerphonic-auth -n "$NAMESPACE" \
             --from-literal=admin-username=admin \
             --from-literal=admin-password="$ADMIN_PASSWORD" \
             --from-literal=database-url="$database_url" \
@@ -179,23 +173,6 @@ jobs:
           kubectl exec -n "$NAMESPACE" deployment/peerphonic -c peerphonic -- sh -ec \
             'wget -qO- http://127.0.0.1:8080/api/v1/ready | grep -q "ready"'
           kubectl get pods,services,ingress,pvc -n "$NAMESPACE"
-      - name: Verify managed Jackett over pod loopback
-        shell: bash
-        run: |
-          kubectl exec -i -n "$NAMESPACE" deployment/peerphonic -c peerphonic -- sh -eu <<'CHECK'
-            test "$PEERPHONIC_JACKETT_ENABLED" = true
-            test "$PEERPHONIC_JACKETT_URL" = http://127.0.0.1:9117
-            key=$(cat "$PEERPHONIC_JACKETT_API_KEY_FILE")
-            test -n "$key"
-            for attempt in $(seq 1 20); do
-              if wget -q -T 3 -O - "$PEERPHONIC_JACKETT_URL/api/v2.0/indexers/all/results/torznab/api?t=indexers&configured=true&apikey=$key" 2>/dev/null | grep -q "<indexers"; then
-                exit 0
-              fi
-              sleep 2
-            done
-            echo "Jackett did not return its configured indexer list" >&2
-            exit 1
-          CHECK
       - name: Cleanup credentials and tunnel
         if: always()
         shell: bash
