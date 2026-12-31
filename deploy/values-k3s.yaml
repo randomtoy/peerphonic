@@ -98,7 +98,7 @@ postgresql:
 
 jackett:
   enabled: true
-  timeoutSeconds: 120
+  timeoutSeconds: 150
   flareSolverr:
     enabled: true
     resources:

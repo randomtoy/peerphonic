@@ -68,7 +68,8 @@ jackett:
     tag: v0.25.360-ls82
     pullPolicy: IfNotPresent
   apiKey: ""
-  timeoutSeconds: 15
+  # Defaults to 15 seconds, or 150 with FlareSolverr.
+  # timeoutSeconds: 150
   flareSolverr:
     enabled: false
     image:

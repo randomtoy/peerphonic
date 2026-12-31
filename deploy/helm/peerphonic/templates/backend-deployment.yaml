@@ -111,7 +111,7 @@ spec:
             - name: PEERPHONIC_JACKETT_URL
               value: http://127.0.0.1:9117
             - name: PEERPHONIC_JACKETT_TIMEOUT_SECONDS
-              value: {{ .Values.jackett.timeoutSeconds | quote }}
+              value: {{ .Values.jackett.timeoutSeconds | default (ternary 150 15 .Values.jackett.flareSolverr.enabled) | quote }}
             - name: PEERPHONIC_JACKETT_API_KEY_FILE
               value: /run/secrets/jackett-api-key
             {{- end }}

@@ -17,26 +17,37 @@ if [ ! -s "$config" ]; then
     unset key
 fi
 
-# Only undo a URL we manage. Never replace the original on a parse/write error.
+# The original marker was empty. Save the previous timeout once on upgrade
+# so disabling the sidecar can restore it even after multiple restarts.
 if [ "$enabled" = true ] || [ -f "$marker" ]; then
     tmp=$(mktemp "$config.XXXXXX")
-    trap 'rm -f "$tmp"' EXIT
+    trap 'rm -f "$tmp" "$tmp.previous"' EXIT
+    previous=55000
+    if [ -s "$marker" ]; then
+        previous=$(cat "$marker")
+    elif [ -s "$config" ]; then
+        previous=$(jq -e '.FlareSolverrMaxTimeout // 55000' "$config")
+    fi
+
     if [ -s "$config" ]; then
-        jq -es --arg url "$url" --arg enabled "$enabled" '
+        jq -es --arg url "$url" --arg enabled "$enabled" --argjson previous "$previous" '
             if length != 1 or (.[0] | type) != "object" then error("invalid Jackett configuration")
             else .[0] end |
             if $enabled == "true" then
                 if (.FlareSolverrUrl // "") != "" and .FlareSolverrUrl != $url then
                     error("clear the existing Jackett FlareSolverr URL before enabling the sidecar")
-                else .FlareSolverrUrl = $url end
-            elif .FlareSolverrUrl == $url then .FlareSolverrUrl = null
+                else .FlareSolverrUrl = $url | .FlareSolverrMaxTimeout = 120000 end
+            elif .FlareSolverrUrl == $url then
+                .FlareSolverrUrl = null |
+                if .FlareSolverrMaxTimeout == 120000 then .FlareSolverrMaxTimeout = $previous else . end
             else . end
         ' "$config" > "$tmp"
     elif [ "$enabled" = true ]; then
-        jq -n --arg url "$url" '{FlareSolverrUrl: $url}' > "$tmp"
+        jq -n --arg url "$url" '{FlareSolverrUrl: $url, FlareSolverrMaxTimeout: 120000}' > "$tmp"
     fi
-    if [ "$enabled" = true ]; then
-        touch "$marker"
+    if [ "$enabled" = true ] && [ ! -s "$marker" ]; then
+        printf '%s\n' "$previous" > "$tmp.previous"
+        mv "$tmp.previous" "$marker"
     fi
     if [ -s "$tmp" ]; then
         mv "$tmp" "$config"

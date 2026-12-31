@@ -10,6 +10,7 @@ if docker compose version >/dev/null 2>&1; then
 else
   compose=(docker-compose)
 fi
+unset PEERPHONIC_JACKETT_TIMEOUT_SECONDS
 export MUSIC_DIR="$work/music" PEERPHONIC_PASSWORD=test-only
 export JACKETT_CONFIG_DIR="$work/config" JACKETT_API_KEY_FILE="$work/key"
 mkdir "$MUSIC_DIR" "$JACKETT_CONFIG_DIR"
@@ -20,6 +21,7 @@ base=("${compose[@]}" -p jackett-check -f compose.yaml)
 ' >/dev/null
 "${base[@]}" -f compose.jackett.yaml config --format json | jq -e '
   .services as $s |
+  $s.peerphonic.environment.PEERPHONIC_JACKETT_TIMEOUT_SECONDS == "15" and
   $s.flaresolverr == null and
   $s.jackett.network_mode == "service:peerphonic" and
   ($s.jackett.ports | length) == 0 and
@@ -78,6 +80,7 @@ test "$(grep -c bootstrap-test-value "$work/generated")" -eq 1
 # FlareSolverr is a separate opt-in and shares only the network namespace.
 "${base[@]}" -f compose.jackett.yaml -f compose.flaresolverr.yaml config --format json | jq -e '
   .services as $s |
+  $s.peerphonic.environment.PEERPHONIC_JACKETT_TIMEOUT_SECONDS == "150" and
   $s.jackett.environment.JACKETT_FLARESOLVERR_ENABLED == "true" and
   $s.flaresolverr.network_mode == "service:peerphonic" and
   $s.flaresolverr.environment.HOST == "127.0.0.1" and
@@ -92,6 +95,15 @@ fi
 grep -q 'requires jackett.enabled' "$work/error"
 "${render[@]}" -f values-k3s.yaml > "$work/solver"
 grep -q 'name: flaresolverr$' "$work/solver"
+"${render[@]}" --set jackett.enabled=true --set jackett.flareSolverr.enabled=true > "$work/solver-default"
+"${render[@]}" --set jackett.enabled=true --set jackett.flareSolverr.enabled=true --set jackett.timeoutSeconds=180 > "$work/solver-custom"
+check_timeout() {
+  grep -A1 'name: PEERPHONIC_JACKETT_TIMEOUT_SECONDS$' "$work/$1" | grep -q "value: \"$2\"$"
+}
+check_timeout on 15
+check_timeout solver 150
+check_timeout solver-default 150
+check_timeout solver-custom 180
 grep -q 'value: "127.0.0.1"$' "$work/solver"
 test "$(grep -c '8191' "$work/solver")" -eq 1
 grep -q 'url=http://127.0.0.1:8191$' "$work/solver"
@@ -106,14 +118,18 @@ start false
 test ! -e "$config"
 start true
 test "$(cat "$work/config/Jackett/api_key.txt")" = bootstrap
-jq -e '.FlareSolverrUrl == "http://127.0.0.1:8191"' "$config" >/dev/null
-echo '{"APIKey":"existing","Port":9117,"FlareSolverrMaxTimeout":55000}' > "$config"
+jq -e '.FlareSolverrUrl == "http://127.0.0.1:8191" and .FlareSolverrMaxTimeout == 120000' "$config" >/dev/null
+start false
+jq -e '.FlareSolverrMaxTimeout == 55000 and .FlareSolverrUrl == null' "$config" >/dev/null
+# Upgrade an existing volume with the legacy empty ownership marker.
+touch "$work/config/Jackett/.peerphonic-flaresolverr"
+echo '{"APIKey":"existing","Port":9117,"FlareSolverrUrl":"http://127.0.0.1:8191","FlareSolverrMaxTimeout":70000}' > "$config"
 start true
 start true
-jq -e '.APIKey == "existing" and .Port == 9117 and .FlareSolverrMaxTimeout == 55000 and
+jq -e '.APIKey == "existing" and .Port == 9117 and .FlareSolverrMaxTimeout == 120000 and
   .FlareSolverrUrl == "http://127.0.0.1:8191"' "$config" >/dev/null
 start false
-jq -e '.APIKey == "existing" and .FlareSolverrUrl == null' "$config" >/dev/null
+jq -e '.APIKey == "existing" and .FlareSolverrUrl == null and .FlareSolverrMaxTimeout == 70000' "$config" >/dev/null
 for value in '{"FlareSolverrUrl":"http://custom"}' 'invalid-json'; do
   echo "$value" > "$config"
   start false

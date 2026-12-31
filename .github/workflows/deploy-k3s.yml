@@ -201,8 +201,9 @@ jobs:
         run: |
           sidecar=$(kubectl -n "$NAMESPACE" get deployment/peerphonic -o jsonpath='{.spec.template.spec.containers[?(@.name=="flaresolverr")].name}')
           if [[ -z "$sidecar" ]]; then exit 0; fi
+          test "$(kubectl exec -n "$NAMESPACE" deployment/peerphonic -c peerphonic -- printenv PEERPHONIC_JACKETT_TIMEOUT_SECONDS)" = 150
           kubectl exec -i -n "$NAMESPACE" deployment/peerphonic -c jackett -- sh -eu <<'CHECK'
-            jq -e '.FlareSolverrUrl == "http://127.0.0.1:8191"' /config/Jackett/ServerConfig.json >/dev/null
+            jq -e '.FlareSolverrUrl == "http://127.0.0.1:8191" and .FlareSolverrMaxTimeout == 120000' /config/Jackett/ServerConfig.json >/dev/null
             for attempt in $(seq 1 30); do
               if curl -fs --max-time 3 http://127.0.0.1:8191/health | jq -e '.status == "ok"' >/dev/null; then
                 exit 0
