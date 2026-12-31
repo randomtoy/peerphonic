@@ -112,6 +112,7 @@ type downloadJob struct {
 	done           chan struct{}
 	ready          chan struct{}
 	readyOnce      sync.Once
+	enqueueErr     error
 
 	mu          sync.Mutex
 	download    domain.TrackDownload
@@ -650,15 +651,18 @@ func (c *downloadCoordinator) finishJob(
 }
 
 func (j *downloadJob) markEnqueued() {
-	j.readyOnce.Do(func() { close(j.ready) })
+	// Publish the enqueue outcome once. A fast peer rejection after this
+	// point belongs to the transfer and must go through waitForInitialData.
+	j.readyOnce.Do(func() {
+		j.enqueueErr = j.result()
+		close(j.ready)
+	})
 }
 
 func (j *downloadJob) waitUntilEnqueued(ctx context.Context) error {
 	select {
 	case <-j.ready:
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		return j.err
+		return j.enqueueErr
 	case <-ctx.Done():
 		return fmt.Errorf("%w: wait for Soulseek download enqueue: %v", ports.ErrSourceUnavailable, ctx.Err())
 	}
