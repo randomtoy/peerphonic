@@ -180,7 +180,7 @@ func TestSetupChallengeFailures(t *testing.T) {
 	}
 }
 
-// Simulate Jackett returning its fallback after the upstream login page times out.
+// Simulate a slow browser check before Jackett can return the login form.
 type delayedFormTransport struct{}
 
 func (delayedFormTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -190,20 +190,25 @@ func (delayedFormTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	select {
 	case <-req.Context().Done():
 		return nil, req.Context().Err()
-	case <-time.After(time.Minute):
-		body := fmt.Sprintf(fields, "null")
+	case <-time.After(75 * time.Second):
+		body := fmt.Sprintf(fields, `"data:image/jpeg;base64,/9j/4AAQSkZJRg=="`)
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}
 }
 
-func TestPrepareRejectsLateFallbackForm(t *testing.T) {
+func TestPrepareHonorsManagedTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := New("http://jackett.test")
 		a.http.Transport = delayedFormTransport{}
-		ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 		defer cancel()
-		if _, err := a.Prepare(ctx); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
-			t.Fatalf("expected a form timeout before the overall timeout, got %v", err)
+		if image, err := a.Prepare(ctx); err != nil || image == "" {
+			t.Fatalf("expected a challenge after 75 seconds, got %v", err)
+		}
+		short, stop := context.WithTimeout(t.Context(), 15*time.Second)
+		defer stop()
+		if _, err := a.Prepare(short); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected the shorter caller deadline, got %v", err)
 		}
 	})
 }

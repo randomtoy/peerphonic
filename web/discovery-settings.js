@@ -1,6 +1,7 @@
 function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
   const endpoint = "/api/v1/settings/discovery";
   const managedID = "managed-jackett";
+  const trackerTimeoutMs = 160_000;
   const trackerPath = "/managed-jackett/rutracker";
   const panel = document.querySelector("#indexer-settings");
   const list = panel.querySelector("#indexer-connections");
@@ -206,9 +207,9 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
       const request = new AbortController();
       formRequest = request;
       const hint = setTimeout(() => {
-        if (fields.contains(refresh)) message("Waiting for RuTracker. A browser check can take up to a minute. You can cancel.");
+        if (fields.contains(refresh)) message("Waiting for RuTracker. A browser check can take up to two minutes. You can cancel.");
       }, 5000);
-      const deadline = setTimeout(() => request.abort(), 65000);
+      const deadline = setTimeout(() => request.abort(), trackerTimeoutMs);
       try {
         const data = await write(trackerPath + "/setup", "POST", {}, request.signal);
         if (!fields.contains(refresh)) return;
@@ -243,9 +244,11 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
       if (challenge.captchaImage) body.captchaText = captchaText.value.trim();
       password.value = captchaText.value = "";
       busy(true);
-      message("Testing RuTracker credentials in Jackett…");
+      message("Testing RuTracker credentials in Jackett. This can take up to two and a half minutes…");
+      const request = new AbortController();
+      const deadline = setTimeout(() => request.abort(), trackerTimeoutMs);
       try {
-        await write(trackerPath, "PUT", body);
+        await write(trackerPath, "PUT", body, request.signal);
       } catch (error) {
         if (page !== current) return;
         busy(false);
@@ -254,8 +257,10 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
           trackerStatus(current);
           statuses(current);
         }
-        setupError(error, true);
+        setupError(request.signal.aborted ? new Error("RuTracker login test timed out") : error, true);
         return;
+      } finally {
+        clearTimeout(deadline);
       }
       if (page !== current) return;
       // A successful login advances the settings version, including any

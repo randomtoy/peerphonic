@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
 )
@@ -168,10 +167,6 @@ func (a *Admin) Configured(ctx context.Context) (bool, error) {
 }
 
 func (a *Admin) Prepare(ctx context.Context) (string, error) {
-	// Jackett can swallow its 60s upstream timeout and return a normal
-	// form without a CAPTCHA. Stop waiting before accepting that fallback.
-	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
-	defer cancel()
 	body, err := a.request(ctx, http.MethodGet, config, nil)
 	if err != nil {
 		return "", err
