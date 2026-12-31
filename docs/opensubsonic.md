@@ -72,10 +72,32 @@ transcoding and return original formats.
 
 ## Search behavior
 
-Catalog results are returned first. Users with `soulseek.client-search` can also
-receive temporary Soulseek results in remaining song slots. Starting playback
-persists ranked physical sources and enters the regular buffered download path.
-A Soulseek outage does not make local search fail.
+`search2` and `search3` share the same selection rules and retain their own
+response formats. Both require `query`. An empty value browses the catalog.
+An unknown `musicFolderId` returns empty lists.
+
+Artists, albums and songs have independent offsets and counts. Offsets default
+to 0 and counts to 20, capped at 500 per group. A zero count skips that group.
+Artists and albums always come from the catalog. Catalog songs appear first.
+
+When slskd is configured and the user has `soulseek.client-search`, a trimmed
+query of 3–200 Unicode characters can fill unused song slots from Soulseek.
+For example, 12 catalog songs with `songCount=20` leave room for up to eight
+external matches. A full page, `songCount=0` or an empty query skips external
+search. An external failure leaves the catalog response intact.
+
+Peerphonic skips external songs with missing IDs or approval requirements.
+It suppresses repeated artist, album and title combinations within the page,
+ignoring case and surrounding whitespace.
+
+**Paging is limited to the catalog.** The `songOffset` parameter skips catalog
+songs only. Temporary matches can repeat across pages.
+
+`getSong` accepts a temporary ID without adding the song. The first `stream`
+or `download` saves the selected track and available alternatives, then opens
+the media through normal buffered playback. The original ID remains usable
+through a catalog alias when the logical ID changes. If an unsaved result
+expires, repeat the search to obtain a current match.
 
 ## Smoke test
 

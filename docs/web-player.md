@@ -101,7 +101,7 @@ queries and cache invalidation.
 | Capability | Backend contract |
 | --- | --- |
 | Catalog and artwork | OpenSubsonic `getArtists`, `getArtist`, `getAlbumList2`, `getAlbum`, `getSong`, `getCoverArt` |
-| Search and playback | `search3` and `stream` using logical track IDs |
+| Search and playback | `search3` and `stream` using the returned catalog or temporary song ID |
 | Favorites and playlists | `star`, `unstar`, `getStarred2`, and playlist endpoints |
 | Resume | `savePlayQueue` and `getPlayQueue` with ordered IDs, current track, and position in milliseconds |
 
@@ -112,6 +112,10 @@ including range requests. Use secure, HTTP-only, same-site cookies, protect
 state changes against CSRF, and revoke sessions on logout. Keep reusable
 credentials out of browser storage, media URLs, and logs. Preserve existing
 authentication for external clients.
+
+Search follows the same [catalog-first rules](opensubsonic.md#search-behavior)
+as other clients. Pass the song ID through unchanged. If an unsaved temporary
+match has expired, the listener can search again.
 
 The [backend](architecture.md) owns source selection, access control, cache
 policy, and transcoding. Use the same playback flow for local and remote

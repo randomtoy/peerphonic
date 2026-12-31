@@ -23,12 +23,12 @@ project overview in the repository root.
 - [Configuration reference](configuration.md) — JSON, environment variables,
   and command-line flags.
 - [OpenSubsonic compatibility](opensubsonic.md) — authentication, endpoint
-  coverage, transcoding, and client notes.
+  coverage, [client search](opensubsonic.md#search-behavior), and transcoding.
 
 ## Understand or contribute
 
-- [Architecture](architecture.md) — core boundaries, adapters, storage, and
-  provider-independent streaming.
+- [Architecture](architecture.md) — core boundaries, adapters, storage,
+  [unified search](architecture.md#unified-client-search), and streaming.
 - [Web player design](web-player.md) — listener experience, motion,
   playback integration, deployment, and release checks.
 - [Development](development.md) — repository layout, tests, image builds, and

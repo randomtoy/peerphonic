@@ -111,6 +111,14 @@ username matches an existing Peerphonic account.
 Wait for the scan to finish and review warnings in **Sources**. Verify that the
 process can read the mounted music directory and recognizes the file extension.
 
+### Client search only returns catalog songs
+
+Check slskd connectivity and the listener's `soulseek.client-search` permission.
+Try a specific query of at least three characters that leaves unused song slots.
+A full catalog page skips external search. Dashboard search uses separate
+permissions. If an older result no longer opens, repeat the search before
+checking transfer logs. See [search behavior](opensubsonic.md#search-behavior).
+
 ### A remote track takes a long time to start
 
 Review peers, seeders, queue state, and current speed in **Activity**. Remote

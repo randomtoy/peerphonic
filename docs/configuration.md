@@ -119,6 +119,11 @@ Catalog readiness does not guarantee peer availability.
 | `slskd_prebuffer_bytes` | `PEERPHONIC_SLSKD_PREBUFFER_BYTES` | `--slskd-prebuffer-bytes` | `1048576` |
 | `slskd_prebuffer_timeout_seconds` | `PEERPHONIC_SLSKD_PREBUFFER_TIMEOUT_SECONDS` | `--slskd-prebuffer-timeout` | `15` |
 
+Leave `slskd_url` unset for catalog-only client search. Configuring slskd
+registers Soulseek for [client search](opensubsonic.md#search-behavior).
+Grant `soulseek.client-search` separately from dashboard access. The timeout
+above applies to slskd API requests. A search can involve multiple requests.
+
 Peerphonic authenticates to slskd with `X-API-Key`. Use HTTPS or a private
 container network because the API key is long-lived. Downloads and incomplete
 paths must refer to storage shared with slskd.

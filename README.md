@@ -14,7 +14,8 @@ and reused from the server cache on later plays.
 - local library scanning with tags, cover art, and common audio formats;
 - OpenSubsonic browsing, search, playlists, favorites, play queues, and streaming;
 - on-demand BitTorrent track playback with caching and optional seeding;
-- optional Soulseek search and single-track downloads through slskd;
+- [catalog-first client search](docs/opensubsonic.md#search-behavior) with
+  optional Soulseek matches and on-demand downloads through slskd;
 - administration dashboard for users, sources, cache, and active transfers;
 - SQLite for simple installations and PostgreSQL for Kubernetes deployments;
 - Docker Compose and Helm installation options.
@@ -65,7 +66,8 @@ After the first login:
 1. Wait for the initial local-library scan to finish in **Sources**.
 2. Add the same server address and account to your OpenSubsonic client.
 3. Add `.torrent` files or magnet links from the dashboard when needed.
-4. Configure slskd only if you want Soulseek search and downloads.
+4. For optional [Soulseek results](docs/user-guide.md#search-soulseek), configure
+   slskd and grant `soulseek.client-search` to listeners who want external matches.
 5. Review **Activity** for remote download progress and **Cache** for retained media.
 
 Administrators can create listener accounts and decide which dashboard and
