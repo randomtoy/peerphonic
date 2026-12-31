@@ -84,7 +84,11 @@ func registerRuTracker(routes *http.ServeMux, base string, settings *services.Di
 		case errors.Is(err, ports.ErrSidecarLimited):
 			http.Error(w, "Jackett rate limit reached", http.StatusTooManyRequests)
 		case errors.Is(err, context.DeadlineExceeded):
-			http.Error(w, "Jackett request timed out", http.StatusGatewayTimeout)
+			if r.Method == http.MethodPost {
+				http.Error(w, "RuTracker login form timed out. Check tracker access and FlareSolverr in Jackett", http.StatusGatewayTimeout)
+			} else {
+				http.Error(w, "Jackett request timed out", http.StatusGatewayTimeout)
+			}
 		case errors.Is(err, ports.ErrSidecarDenied):
 			http.Error(w, "Jackett administration denied", http.StatusBadGateway)
 		case errors.Is(err, ports.ErrSidecarResponse):

@@ -37,8 +37,11 @@ kubectl -n peerphonic exec deployment/peerphonic -c jackett -- \
   curl -fsS http://127.0.0.1:8191/health
 ```
 
-Expect `true` and a JSON status of `ok`. If setup still fails, check browser
-resource limits, outbound connectivity and timeouts. Avoid sharing raw logs,
+Expect `true` and a JSON status of `ok`. This checks local connectivity only.
+If the form times out, check browser resource limits, outbound connectivity
+and the Jackett and FlareSolverr logs. Jackett can return a blank form after
+an upstream timeout. Raising the Peerphonic timeout does not change the
+browser's own deadline. Avoid sharing raw logs,
 which may contain tracker requests. Open a new login form after fixing the issue.
 
 With `monitoring.view`, use the following PromQL query to spot failed

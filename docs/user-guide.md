@@ -72,7 +72,8 @@ modes and category IDs. An unknown status means the check could not establish
 that capability.
 
 For the [optional Jackett sidecar](configuration.md#configure-rutracker-in-managed-jackett),
-choose **Configure RuTracker**. Enter the tracker credentials and the CAPTCHA
+choose **Configure RuTracker**. The first request can take up to a minute.
+**Cancel** stops waiting for the form. Enter the tracker credentials and the CAPTCHA
 if shown. **Test and save** verifies the login in Jackett. Request a new form
 if the previous one expired or the login failed. When using an explicit
 selection, include `rutracker` to search it.

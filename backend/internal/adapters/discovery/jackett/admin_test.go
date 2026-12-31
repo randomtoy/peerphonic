@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/randomtoy/peerphonic/backend/internal/core/ports"
@@ -176,4 +178,32 @@ func TestSetupChallengeFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Simulate Jackett returning its fallback after the upstream login page times out.
+type delayedFormTransport struct{}
+
+func (delayedFormTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/UI/Login" {
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Set-Cookie": {"Jackett=session"}}, Body: http.NoBody}, nil
+	}
+	select {
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	case <-time.After(time.Minute):
+		body := fmt.Sprintf(fields, "null")
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}
+}
+
+func TestPrepareRejectsLateFallbackForm(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := New("http://jackett.test")
+		a.http.Transport = delayedFormTransport{}
+		ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+		defer cancel()
+		if _, err := a.Prepare(ctx); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			t.Fatalf("expected a form timeout before the overall timeout, got %v", err)
+		}
+	})
 }

@@ -21,7 +21,7 @@ func TestManagedRuTrackerAPI(t *testing.T) {
 	const endpoint = "/api/v1/settings/discovery/managed-jackett/rutracker"
 	const prepare = endpoint + "/setup"
 	const configPath = "/api/v2.0/indexers/rutracker/config"
-	var saved atomic.Bool
+	var saved, formTimeout atomic.Bool
 	var calls, forms, attempts atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -44,6 +44,10 @@ func TestManagedRuTrackerAPI(t *testing.T) {
 				fmt.Fprint(w, "[]")
 			}
 		case "GET " + configPath:
+			if formTimeout.Swap(false) {
+				http.Error(w, "private-session", http.StatusGatewayTimeout)
+				return
+			}
 			forms.Add(1)
 			fmt.Fprint(w, `[{"id":"username","type":"inputstring","value":"private-login"},{"id":"password","type":"inputstring","value":"private-pass"},{"id":"captchaimage","type":"displayimage","value":"data:image/jpeg;base64,/9j/4AAQSkZJRg=="},{"id":"captchatext","type":"inputstring"}]`)
 		case "POST " + configPath:
@@ -123,6 +127,10 @@ func TestManagedRuTrackerAPI(t *testing.T) {
 			t.Fatal("missing challenge")
 		}
 		return fmt.Sprintf(`{"setupId":%q,"username":"private-login","password":"private-pass","captchaText":"private-answer"}`, form.SetupID)
+	}
+	formTimeout.Store(true)
+	if !strings.Contains(request("POST", prepare, "{}", 504), "login form timed out") {
+		t.Fatal("missing form timeout advice")
 	}
 	body := setup()
 	if !strings.Contains(request("GET", endpoint, "", 200), `"configured":false`) || forms.Load() != 1 {

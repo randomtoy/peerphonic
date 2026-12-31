@@ -169,7 +169,10 @@ The Jackett startup script uses `jq` to update `FlareSolverrUrl` atomically on
 both new and existing volumes. A different saved URL blocks activation.
 Keep the sidecar off to retain that integration, or clear the URL in Jackett
 before enabling it. An explicit timeout of 120 seconds gives the browser time
-to respond. Allow a longer read timeout on any reverse proxy in front of the API.
+to respond during login and testing. Allow a longer read timeout on any reverse
+proxy in front of the API. Fetching the initial form has a separate ceiling of
+55 seconds because Jackett can return a blank form after its own 60-second
+timeout. A shorter configured timeout still applies.
 
 Use the base path `/api/v1/settings/discovery/managed-jackett/rutracker`.
 Send JSON over HTTPS with `Content-Type: application/json` for both writes.

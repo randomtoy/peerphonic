@@ -13,14 +13,15 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
   const submit = form.querySelector("[type=submit]");
   const cancel = form.querySelector("#cancel-indexer");
   let page = null;
+  let formRequest;
 
   function message(text, error = false, target = dialog.open ? dialog.querySelector(".form-message") : panel.querySelector("#indexer-message")) {
     target.textContent = text;
     target.classList.toggle("error", error);
   }
 
-  function write(path, method, data) {
-    return api(endpoint + path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  function write(path, method, data, signal) {
+    return api(endpoint + path, { method, signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   }
 
   function element(tag, text, className = "") {
@@ -192,7 +193,7 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
       let advice = "";
       if (submitted && (!error.status || [500, 504].includes(error.status))) {
         advice = " Close this form and check the configuration before retrying.";
-      } else if (error.status !== 503 && !(submitted && error.status === 400)) {
+      } else if (![503, 504].includes(error.status) && !(submitted && error.status === 400)) {
         advice = " Request a new login form to retry.";
       }
       message(error.message + "." + advice, true);
@@ -202,8 +203,14 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
       resetChallenge();
       fields.disabled = true;
       message("Requesting a login form from Jackett…");
+      const request = new AbortController();
+      formRequest = request;
+      const hint = setTimeout(() => {
+        if (fields.contains(refresh)) message("Waiting for RuTracker. A browser check can take up to a minute. You can cancel.");
+      }, 5000);
+      const deadline = setTimeout(() => request.abort(), 65000);
       try {
-        const data = await write(trackerPath + "/setup", "POST", {});
+        const data = await write(trackerPath + "/setup", "POST", {}, request.signal);
         if (!fields.contains(refresh)) return;
         if (data.captchaImage) {
           if (!/^data:image\/(png|jpeg|gif);base64,/i.test(data.captchaImage)) throw new Error("Unsupported CAPTCHA image.");
@@ -218,7 +225,15 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
       } catch (error) {
         if (!fields.contains(refresh)) return;
         fields.disabled = false;
-        setupError(error);
+        if (request.signal.aborted) {
+          message("Login form timed out. Check the connection to Jackett and FlareSolverr.", true);
+        } else {
+          setupError(error);
+        }
+      } finally {
+        clearTimeout(hint);
+        clearTimeout(deadline);
+        if (formRequest === request) formRequest = null;
       }
     }
 
@@ -250,6 +265,7 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
   }
 
   function closeEditor() {
+    formRequest?.abort();
     dialog.close();
     fields.replaceChildren();
     form.onsubmit = null;
