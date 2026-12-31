@@ -27,7 +27,7 @@ import (
 
 const (
 	apiVersion    = "1.16.1"
-	serverVersion = "0.1.0"
+	serverVersion = "0.2.0"
 	musicFolderID = "music"
 )
 

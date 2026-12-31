@@ -14,6 +14,7 @@ fi
 test -s "$chart"
 test -s images/peerphonic.tar
 test -s images/peerphonic-web.tar
+test -s images/peerphonic-player.tar
 for arch in amd64 arm64; do
   test -s "dist/peerphonic-$version-linux-$arch.tar.gz"
   test -s "dist/peerphonic-$version-darwin-$arch.tar.gz"
