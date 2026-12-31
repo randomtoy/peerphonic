@@ -150,7 +150,7 @@ jackett:
     enabled: true
     resources:
       requests: {cpu: 100m, memory: 256Mi}
-      limits: {cpu: "1", memory: 1Gi}
+      limits: {cpu: "2", memory: 1Gi}
 ```
 
 The chart defaults to FlareSolverr off. The repository's
