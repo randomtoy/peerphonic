@@ -104,9 +104,10 @@ func (a permissionAuthenticator) AuthenticateToken(
 }
 
 type discoveryProviderStub struct {
-	results []domain.TrackSource
-	media   []byte
-	resolve func(domain.SourceRef) (ports.ResolvedSource, error)
+	searchErr error
+	results   []domain.TrackSource
+	media     []byte
+	resolve   func(domain.SourceRef) (ports.ResolvedSource, error)
 }
 
 func (p *discoveryProviderStub) Name() string { return "soulseek" }
@@ -114,7 +115,7 @@ func (p *discoveryProviderStub) Name() string { return "soulseek" }
 func (p *discoveryProviderStub) Search(
 	context.Context, domain.SearchQuery,
 ) ([]domain.TrackSource, error) {
-	return p.results, nil
+	return p.results, p.searchErr
 }
 
 func (p *discoveryProviderStub) Resolve(
@@ -983,8 +984,15 @@ func TestSearch3SupportsEmptyQueryAndIndependentCounts(t *testing.T) {
 	}
 }
 
-func TestSearch3AddsPermittedSoulseekResultsOnlyWhenPlayed(t *testing.T) {
+func TestClientSearchTemporarySoulseekSongs(t *testing.T) {
 	t.Parallel()
+	t.Run("search3/stream", func(t *testing.T) { checkClientSearch(t, "search3", "stream") })
+	t.Run("search2/download", func(t *testing.T) { checkClientSearch(t, "search2", "download") })
+}
+
+func checkClientSearch(t *testing.T, search, play string) {
+	t.Helper()
+	query := "/rest/" + search + "?u=listener&p=secret&f=json&query=Song&artistCount=0&albumCount=0&songCount=3"
 
 	ctx := context.Background()
 	catalog, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "catalog.db"))
@@ -1012,8 +1020,12 @@ func TestSearch3AddsPermittedSoulseekResultsOnlyWhenPlayed(t *testing.T) {
 	}
 	provider := &discoveryProviderStub{media: []byte("remote-media"), results: []domain.TrackSource{
 		{
-			Track: domain.Track{ID: "duplicate", Title: "Shared Song", Artist: "Artist", Album: "Album"},
+			Track: domain.Track{ID: "duplicate", Title: "shared SONG", Artist: " Artist ", Album: "Album"},
 			Ref:   domain.SourceRef{Provider: "soulseek", Key: "duplicate"}, DiscoveredAt: time.Now().UTC(),
+		},
+		{
+			Track:        domain.Track{ID: "restricted", Title: "Locked Song"},
+			Availability: domain.SourceAvailability{RequiresApproval: true}, DiscoveredAt: time.Now().UTC(),
 		},
 		{
 			Track: remoteTrack, Ref: domain.SourceRef{Provider: "soulseek", Key: "remote"},
@@ -1032,7 +1044,7 @@ func TestSearch3AddsPermittedSoulseekResultsOnlyWhenPlayed(t *testing.T) {
 	)
 	response := httptest.NewRecorder()
 	withoutPermission.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
-		"/rest/search3?u=listener&p=secret&f=json&query=Song&artistCount=0&albumCount=0&songCount=3", nil))
+		query, nil))
 	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), remoteTrack.ID) {
 		t.Fatalf("search without permission status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -1044,11 +1056,24 @@ func TestSearch3AddsPermittedSoulseekResultsOnlyWhenPlayed(t *testing.T) {
 	)
 	response = httptest.NewRecorder()
 	withPermission.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
-		"/rest/search3?u=listener&p=secret&f=json&query=Song&artistCount=0&albumCount=0&songCount=3", nil))
+		query, nil))
 	body := response.Body.String()
-	if response.Code != http.StatusOK || !strings.Contains(body, remoteTrack.ID) || strings.Contains(body, "duplicate") ||
+	if response.Code != http.StatusOK || !strings.Contains(body, remoteTrack.ID) || strings.Contains(body, "duplicate") || strings.Contains(body, "restricted") ||
 		strings.Index(body, localTrack.ID) > strings.Index(body, remoteTrack.ID) {
 		t.Fatalf("permitted search status = %d, body = %s", response.Code, body)
+	}
+	// Only the catalog applies the song offset. Temporary songs can recur.
+	page := httptest.NewRecorder()
+	withPermission.ServeHTTP(page, httptest.NewRequest(http.MethodGet, query+"&songOffset=1", nil))
+	if page.Code != http.StatusOK || strings.Contains(page.Body.String(), localTrack.ID) || !strings.Contains(page.Body.String(), remoteTrack.ID) {
+		t.Fatalf("offset page = %d, %s", page.Code, page.Body.String())
+	}
+	provider.searchErr = ports.ErrSourceUnavailable
+	partial := httptest.NewRecorder()
+	withPermission.ServeHTTP(partial, httptest.NewRequest(http.MethodGet, query, nil))
+	provider.searchErr = nil
+	if partial.Code != http.StatusOK || !strings.Contains(partial.Body.String(), localTrack.ID) || strings.Contains(partial.Body.String(), remoteTrack.ID) {
+		t.Fatalf("partial results = %d, %s", partial.Code, partial.Body.String())
 	}
 	if _, err := catalog.Track(ctx, remoteTrack.ID); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("remote track persisted before playback: %v", err)
@@ -1059,9 +1084,19 @@ func TestSearch3AddsPermittedSoulseekResultsOnlyWhenPlayed(t *testing.T) {
 	if getSong.Code != http.StatusOK || !strings.Contains(getSong.Body.String(), remoteTrack.ID) {
 		t.Fatalf("virtual getSong status = %d, body = %s", getSong.Code, getSong.Body.String())
 	}
+	for _, action := range []string{"getSong", play} {
+		denied := httptest.NewRecorder()
+		withoutPermission.ServeHTTP(denied, httptest.NewRequest(http.MethodGet, "/rest/"+action+"?u=listener&p=secret&f=json&id="+remoteTrack.ID, nil))
+		if denied.Code != http.StatusNotFound || !strings.Contains(denied.Body.String(), `"code":70`) {
+			t.Fatalf("%s without permission = %d, %s", action, denied.Code, denied.Body.String())
+		}
+	}
+	if _, err := catalog.Track(ctx, remoteTrack.ID); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("getSong or denied playback persisted result: %v", err)
+	}
 	stream := httptest.NewRecorder()
 	withPermission.ServeHTTP(stream, httptest.NewRequest(http.MethodGet,
-		"/rest/stream?u=listener&p=secret&id="+remoteTrack.ID, nil))
+		"/rest/"+play+"?u=listener&p=secret&id="+remoteTrack.ID, nil))
 	if stream.Code != http.StatusOK || stream.Body.String() != "remote-media" {
 		t.Fatalf("remote stream status = %d, body = %q", stream.Code, stream.Body.String())
 	}
