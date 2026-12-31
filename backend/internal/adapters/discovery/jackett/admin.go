@@ -106,8 +106,8 @@ func (a *Admin) request(ctx context.Context, method, path string, body []byte) (
 	if method == http.MethodPost && resp.StatusCode == http.StatusNoContent {
 		return nil, nil
 	}
-	rejected := method == http.MethodPost && path == config && (resp.StatusCode == 400 || resp.StatusCode == 500)
-	if !rejected && (method != http.MethodGet || resp.StatusCode != http.StatusOK) {
+	configError := path == config && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusInternalServerError)
+	if !configError && (method != http.MethodGet || resp.StatusCode != http.StatusOK) {
 		return nil, statusError(resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
@@ -117,17 +117,33 @@ func (a *Admin) request(ctx context.Context, method, path string, body []byte) (
 	if len(data) > maxResponse {
 		return nil, ports.ErrSidecarResponse
 	}
-	if rejected {
-		var failure struct {
-			Result string
-			Config json.RawMessage
-		}
-		if json.Unmarshal(data, &failure) == nil && failure.Result == "error" && len(failure.Config) > 0 {
-			return nil, ports.ErrTrackerRejected
-		}
-		return nil, statusError(resp.StatusCode)
+	if configError {
+		return nil, setupError(method, resp.StatusCode, data)
 	}
 	return data, nil
+}
+
+// Jackett has no stable error codes. Match only its message, never the
+// submitted form or stack trace, and return a fixed error to the caller.
+func setupError(method string, status int, data []byte) error {
+	var failure struct {
+		Result, Error string
+		Config        json.RawMessage
+	}
+	if json.Unmarshal(data, &failure) != nil || failure.Result != "error" {
+		return statusError(status)
+	}
+	message := strings.ToLower(failure.Error)
+	switch {
+	case strings.Contains(message, "flaresolverr is not configured"):
+		return ports.ErrTrackerChallengeRequired
+	case strings.Contains(message, "flaresolverr"):
+		return ports.ErrTrackerChallengeFailed
+	case method == http.MethodPost && len(failure.Config) > 0:
+		return ports.ErrTrackerRejected
+	default:
+		return statusError(status)
+	}
 }
 
 func (a *Admin) Configured(ctx context.Context) (bool, error) {

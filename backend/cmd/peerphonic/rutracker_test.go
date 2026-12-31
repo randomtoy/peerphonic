@@ -51,9 +51,18 @@ func TestManagedRuTrackerAPI(t *testing.T) {
 			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 3 || body[0].Value != "private-login" || body[1].Value != "private-pass" || body[2].Value != "private-answer" {
 				t.Error("unexpected credentials")
 			}
-			if attempts.Add(1) == 1 {
+			switch attempts.Add(1) {
+			case 1:
 				w.WriteHeader(500)
 				fmt.Fprint(w, `{"result":"error","config":[{"id":"password","value":"private-pass"}],"error":"private-answer","stacktrace":"private-session"}`)
+				return
+			case 2:
+				w.WriteHeader(500)
+				fmt.Fprint(w, `{"result":"error","error":"private-login: Challenge detected but FlareSolverr is not configured","stacktrace":"private-session","config":[{"value":"private-pass"}]}`)
+				return
+			case 3:
+				w.WriteHeader(400)
+				fmt.Fprint(w, `{"result":"error","error":"FlareSolverr failed: private-answer"}`)
 				return
 			}
 			saved.Store(true)
@@ -122,10 +131,17 @@ func TestManagedRuTrackerAPI(t *testing.T) {
 	request("PUT", endpoint, strings.Replace(body, "private-answer", "", 1), 400)
 	request("PUT", endpoint, body, 422)
 	request("PUT", endpoint, body, 409)
+	for _, advice := range []string{"Enable FlareSolverr", "Check FlareSolverr health"} {
+		body = setup()
+		if !strings.Contains(request("PUT", endpoint, body, 503), advice) {
+			t.Fatal("missing challenge advice")
+		}
+		request("PUT", endpoint, body, 409)
+	}
 	body = setup()
 	request("PUT", endpoint, body, 200)
 	request("PUT", endpoint, body, 409)
-	if !strings.Contains(request("GET", endpoint, "", 200), `"configured":true`) || attempts.Load() != 2 {
+	if !strings.Contains(request("GET", endpoint, "", 200), `"configured":true`) || attempts.Load() != 4 {
 		t.Fatal("wrong post-save state")
 	}
 	if !strings.Contains(request("GET", "/api/v1/settings/discovery", "", 200), `"version":1`) {

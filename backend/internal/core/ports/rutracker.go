@@ -14,9 +14,11 @@ type RuTrackerAdmin interface {
 }
 
 var (
-	ErrTrackerRejected    = errors.New("tracker configuration rejected")
-	ErrSidecarDenied      = errors.New("sidecar administration denied")
-	ErrSidecarUnavailable = errors.New("sidecar unavailable")
-	ErrSidecarLimited     = errors.New("sidecar rate limit reached")
-	ErrSidecarResponse    = errors.New("invalid sidecar response")
+	ErrTrackerChallengeRequired = errors.New("tracker requires a challenge handler")
+	ErrTrackerChallengeFailed   = errors.New("tracker challenge failed")
+	ErrTrackerRejected          = errors.New("tracker configuration rejected")
+	ErrSidecarDenied            = errors.New("sidecar administration denied")
+	ErrSidecarUnavailable       = errors.New("sidecar unavailable")
+	ErrSidecarLimited           = errors.New("sidecar rate limit reached")
+	ErrSidecarResponse          = errors.New("invalid sidecar response")
 )

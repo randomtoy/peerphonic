@@ -152,3 +152,28 @@ func TestConfigureCannotReuseAnotherAccountsPassword(t *testing.T) {
 		t.Fatalf("unexpected result: %v", err)
 	}
 }
+
+func TestSetupChallengeFailures(t *testing.T) {
+	for _, test := range []struct {
+		name, body         string
+		prepare, configure error
+	}{
+		{"missing handler", `{"result":"error","error":"private: Challenge detected but FlareSolverr is not configured"}`, ports.ErrTrackerChallengeRequired, ports.ErrTrackerChallengeRequired},
+		{"failed handler", `{"result":"error","error":"Error connecting to FlareSolverr: private","config":[{"value":"private"}]}`, ports.ErrTrackerChallengeFailed, ports.ErrTrackerChallengeFailed},
+		{"unrelated fields", `{"result":"error","error":"private","config":[{"value":"FlareSolverr"}],"stacktrace":"FlareSolverr"}`, ports.ErrSidecarUnavailable, ports.ErrTrackerRejected},
+		{"unexpected response", `<html>FlareSolverr</html>`, ports.ErrSidecarUnavailable, ports.ErrSidecarUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a := sidecar(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				fmt.Fprint(w, test.body)
+			})
+			if _, err := a.Prepare(t.Context()); err != test.prepare {
+				t.Errorf("prepare: %v", err)
+			}
+			if err := a.Configure(t.Context(), "test", "private", ""); err != test.configure {
+				t.Errorf("configure: %v", err)
+			}
+		})
+	}
+}

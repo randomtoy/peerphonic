@@ -75,6 +75,10 @@ func registerRuTracker(routes *http.ServeMux, base string, settings *services.Di
 			http.Error(w, "start a new RuTracker setup", http.StatusConflict)
 		case errors.Is(err, services.ErrSetupSaved):
 			http.Error(w, "RuTracker was saved, reload discovery settings", http.StatusInternalServerError)
+		case errors.Is(err, ports.ErrTrackerChallengeRequired):
+			http.Error(w, "RuTracker requires a browser check. Enable FlareSolverr for managed Jackett", http.StatusServiceUnavailable)
+		case errors.Is(err, ports.ErrTrackerChallengeFailed):
+			http.Error(w, "RuTracker’s browser check failed. Check FlareSolverr health and the Jackett timeout", http.StatusServiceUnavailable)
 		case errors.Is(err, ports.ErrTrackerRejected):
 			http.Error(w, "RuTracker rejected login, start a new setup", http.StatusUnprocessableEntity)
 		case errors.Is(err, ports.ErrSidecarLimited):

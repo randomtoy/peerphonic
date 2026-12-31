@@ -188,6 +188,16 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
       captchaText.disabled = captchaText.closest("label").hidden = true;
     }
 
+    function setupError(error, submitted = false) {
+      let advice = "";
+      if (submitted && (!error.status || [500, 504].includes(error.status))) {
+        advice = " Close this form and check the configuration before retrying.";
+      } else if (error.status !== 503 && !(submitted && error.status === 400)) {
+        advice = " Request a new login form to retry.";
+      }
+      message(error.message + "." + advice, true);
+    }
+
     async function prepare() {
       resetChallenge();
       fields.disabled = true;
@@ -208,7 +218,7 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
       } catch (error) {
         if (!fields.contains(refresh)) return;
         fields.disabled = false;
-        message(error.message + ". Request a new login form to retry.", true);
+        setupError(error);
       }
     }
 
@@ -229,10 +239,7 @@ function createDiscoverySettings({ api, defaultsEditor, onSaved }) {
           trackerStatus(current);
           statuses(current);
         }
-        const uncertain = !error.status || [500, 504].includes(error.status);
-        const retry = uncertain ? " Close this form and check the configuration before retrying." :
-          error.status === 400 ? "" : " Request a new login form to retry.";
-        message(error.message + "." + retry, true);
+        setupError(error, true);
         return;
       }
       if (page !== current) return;
