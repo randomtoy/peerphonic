@@ -97,11 +97,12 @@ docker compose -f deploy/compose.yaml -f deploy/compose.jackett.yaml \
 Repeat the health check until the status is `ok`, then open a new login form. The browser shares
 Peerphonic's network namespace and listens on loopback only. No additional key
 or published port is required. The override defaults the Jackett timeout to
-120 seconds unless `PEERPHONIC_JACKETT_TIMEOUT_SECONDS` is set.
+150 seconds unless `PEERPHONIC_JACKETT_TIMEOUT_SECONDS` is set. Jackett allows
+120 seconds for the browser check.
 
 To remove FlareSolverr, run `down` with all three files, then start the stack
 with only the base and Jackett files. Include any other overrides you normally
-use in both commands. Jackett removes the managed URL on startup.
+use in both commands. Jackett removes the managed URL and restores the previous browser timeout on startup.
 
 ## Storage
 

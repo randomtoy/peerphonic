@@ -145,13 +145,18 @@ values file and upgrade the release. Keep the same Jackett key and PVC.
 ```yaml
 jackett:
   enabled: true
-  timeoutSeconds: 120
+  timeoutSeconds: 150
   flareSolverr:
     enabled: true
     resources:
       requests: {cpu: 100m, memory: 256Mi}
       limits: {cpu: "2", memory: 1Gi}
 ```
+
+With FlareSolverr enabled, Jackett allows 120 seconds per browser check.
+The chart defaults to 150 seconds for Peerphonic requests to Jackett in this
+mode, or 15 seconds otherwise. Review any explicit `jackett.timeoutSeconds`
+on upgrade because it overrides the default.
 
 The chart defaults to FlareSolverr off. The repository's
 [`values-k3s.yaml`](../../deploy/values-k3s.yaml) enables it. The browser runs as
@@ -160,7 +165,7 @@ a separate non-root container with no Secret or PVC mounts. It listens only on
 Allow time for browser startup, then [verify the connection](../operations.md#torrent-discovery-diagnostics).
 
 To remove the browser, set `jackett.flareSolverr.enabled: false`, restore the
-previous timeout and upgrade. Jackett clears the managed URL on its next start.
+previous timeout and upgrade. On its next start, Jackett clears the managed URL and restores the previous browser timeout.
 The backend restarts briefly on either change.
 
 ## Listener player

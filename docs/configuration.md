@@ -165,14 +165,17 @@ Jackett may send tracker requests, including credentials and cookies, to
 this local browser. Use a trusted image and keep its API private. A tracker
 can still ask for a CAPTCHA or decline the request.
 
-The Jackett startup script uses `jq` to update `FlareSolverrUrl` atomically on
-both new and existing volumes. A different saved URL blocks activation.
+The Jackett startup script uses `jq` to update `FlareSolverrUrl` and
+`FlareSolverrMaxTimeout` atomically on both new and existing volumes. A different saved URL blocks activation.
 Keep the sidecar off to retain that integration, or clear the URL in Jackett
-before enabling it. An explicit timeout of 120 seconds gives the browser time
-to respond during login and testing. Allow a longer read timeout on any reverse
-proxy in front of the API. Fetching the initial form has a separate ceiling of
-55 seconds because Jackett can return a blank form after its own 60-second
-timeout. A shorter configured timeout still applies.
+before enabling it.
+
+The managed sidecar sets `FlareSolverrMaxTimeout` to `120000` milliseconds.
+With the sidecar enabled, the Compose override and Helm chart default to 150
+seconds per Jackett request, including form preparation and login testing.
+Shorter explicit values still apply. The dashboard stops waiting after 160
+seconds per request. Allow at least 160 seconds on any reverse proxy in front
+of the API. If a submission times out, check the saved state before retrying.
 
 Use the base path `/api/v1/settings/discovery/managed-jackett/rutracker`.
 Send JSON over HTTPS with `Content-Type: application/json` for both writes.

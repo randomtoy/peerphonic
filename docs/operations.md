@@ -32,12 +32,14 @@ For the k3s release, verify both the saved address and the browser from Jackett.
 
 ```bash
 kubectl -n peerphonic exec deployment/peerphonic -c jackett -- \
-  jq -e '.FlareSolverrUrl == "http://127.0.0.1:8191"' /config/Jackett/ServerConfig.json
+  jq -e '.FlareSolverrUrl == "http://127.0.0.1:8191" and .FlareSolverrMaxTimeout == 120000' /config/Jackett/ServerConfig.json
 kubectl -n peerphonic exec deployment/peerphonic -c jackett -- \
   curl -fsS http://127.0.0.1:8191/health
 ```
 
-Expect `true` and a JSON status of `ok`. This checks local connectivity only.
+Expect `true` and a JSON status of `ok`. This checks the local configuration
+and connectivity only. The k3s backend should report `150` seconds for
+`PEERPHONIC_JACKETT_TIMEOUT_SECONDS` using `printenv` in the Peerphonic container.
 If the form times out, check browser resource limits, outbound connectivity
 and the Jackett and FlareSolverr logs. Jackett can return a blank form after
 an upstream timeout. Raising the Peerphonic timeout does not change the

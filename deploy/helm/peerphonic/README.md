@@ -7,8 +7,9 @@ frontends, Jackett and slskd. The dashboard (`web.enabled`) and listener player
 For [managed Jackett](../../../docs/installation/kubernetes.md#enable-managed-jackett),
 set `jackett.enabled` and supply the bootstrap key. The optional
 [FlareSolverr sidecar](../../../docs/installation/kubernetes.md#optional-flaresolverr-for-jackett)
-requires Jackett. Set `jackett.flareSolverr.enabled` to `true` and
-`jackett.timeoutSeconds` to `120` for browser checks.
+requires Jackett. Setting `jackett.flareSolverr.enabled` to `true` allows 120 seconds
+for browser checks and defaults `jackett.timeoutSeconds` to 150. An explicit
+`jackett.timeoutSeconds` takes precedence.
 
 Enable the [listener player](../../../docs/installation/kubernetes.md#listener-player)
 in your values file. It defaults to off.
