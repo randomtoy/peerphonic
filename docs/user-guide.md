@@ -77,6 +77,11 @@ if shown. **Test and save** verifies the login in Jackett. Request a new form
 if the previous one expired or the login failed. When using an explicit
 selection, include `rutracker` to search it.
 
+If the form reports a browser check, ask the server operator to
+[enable or check FlareSolverr](operations.md#torrent-discovery-diagnostics).
+Once it is ready, click **New login form** and enter any CAPTCHA yourself.
+A browser check failure does not establish whether the password was correct.
+
 Use **Edit** or **Select indexers** to limit the selection. Leave the list
 empty to use all advertised indexers. Smaller priority numbers run first.
 Use **Search defaults** to set the initial scope and filters for everyone.

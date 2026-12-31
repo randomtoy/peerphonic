@@ -82,6 +82,27 @@ docker compose -f deploy/compose.yaml -f deploy/compose.jackett.yaml down
 docker compose -f deploy/compose.yaml up -d
 ```
 
+### Optional FlareSolverr for Jackett
+
+For trackers that require a browser check, add the FlareSolverr override after
+the Jackett override. Keep the same key and configuration directory.
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.jackett.yaml \
+  -f deploy/compose.flaresolverr.yaml up --build -d
+docker compose -f deploy/compose.yaml -f deploy/compose.jackett.yaml \
+  -f deploy/compose.flaresolverr.yaml exec jackett curl -fsS http://127.0.0.1:8191/health
+```
+
+Repeat the health check until the status is `ok`, then open a new login form. The browser shares
+Peerphonic's network namespace and listens on loopback only. No additional key
+or published port is required. The override defaults the Jackett timeout to
+120 seconds unless `PEERPHONIC_JACKETT_TIMEOUT_SECONDS` is set.
+
+To remove FlareSolverr, run `down` with all three files, then start the stack
+with only the base and Jackett files. Include any other overrides you normally
+use in both commands. Jackett removes the managed URL on startup.
+
 ## Storage
 
 Compose mounts the host music directory read-only at `/music`. Mutable data is

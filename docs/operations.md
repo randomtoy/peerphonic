@@ -24,6 +24,23 @@ Jackett, check the sidecar logs locally and verify that the mounted key matches
 the saved configuration. Do not paste configuration files or signed links
 into support requests. Peerphonic readiness is independent of indexer health.
 
+If RuTracker setup reports a browser check, follow the
+[Compose](installation/docker.md#optional-flaresolverr-for-jackett) or
+[Helm](installation/kubernetes.md#optional-flaresolverr-for-jackett) instructions.
+A healthy Torznab endpoint can still have a blocked tracker login.
+For the k3s release, verify both the saved address and the browser from Jackett.
+
+```bash
+kubectl -n peerphonic exec deployment/peerphonic -c jackett -- \
+  jq -e '.FlareSolverrUrl == "http://127.0.0.1:8191"' /config/Jackett/ServerConfig.json
+kubectl -n peerphonic exec deployment/peerphonic -c jackett -- \
+  curl -fsS http://127.0.0.1:8191/health
+```
+
+Expect `true` and a JSON status of `ok`. If setup still fails, check browser
+resource limits, outbound connectivity and timeouts. Avoid sharing raw logs,
+which may contain tracker requests. Open a new login form after fixing the issue.
+
 With `monitoring.view`, use the following PromQL query to spot failed
 HTTP operations over the last 15 minutes.
 

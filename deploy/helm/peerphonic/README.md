@@ -4,6 +4,12 @@ The chart installs Peerphonic, PostgreSQL, persistent storage, and optional
 frontends, Jackett and slskd. The dashboard (`web.enabled`) and listener player
 (`player.enabled`) run in separate Deployments.
 
+For [managed Jackett](../../../docs/installation/kubernetes.md#enable-managed-jackett),
+set `jackett.enabled` and supply the bootstrap key. The optional
+[FlareSolverr sidecar](../../../docs/installation/kubernetes.md#optional-flaresolverr-for-jackett)
+requires Jackett. Set `jackett.flareSolverr.enabled` to `true` and
+`jackett.timeoutSeconds` to `120` for browser checks.
+
 Enable the [listener player](../../../docs/installation/kubernetes.md#listener-player)
 in your values file. It defaults to off.
 

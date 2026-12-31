@@ -158,6 +158,19 @@ dashboard session for setup and tracker tests. A Jackett dashboard password
 prevents automatic login. The API key remains separate and is used for
 Torznab. Configure external Jackett and Prowlarr instances in their own UIs.
 
+If a tracker requires a browser check, enable the optional FlareSolverr
+container in [Compose](installation/docker.md#optional-flaresolverr-for-jackett)
+or [Helm](installation/kubernetes.md#optional-flaresolverr-for-jackett).
+Jackett may send tracker requests, including credentials and cookies, to
+this local browser. Use a trusted image and keep its API private. A tracker
+can still ask for a CAPTCHA or decline the request.
+
+The Jackett startup script uses `jq` to update `FlareSolverrUrl` atomically on
+both new and existing volumes. A different saved URL blocks activation.
+Keep the sidecar off to retain that integration, or clear the URL in Jackett
+before enabling it. An explicit timeout of 120 seconds gives the browser time
+to respond. Allow a longer read timeout on any reverse proxy in front of the API.
+
 Use the base path `/api/v1/settings/discovery/managed-jackett/rutracker`.
 Send JSON over HTTPS with `Content-Type: application/json` for both writes.
 The API accepts no query parameters, connection IDs or destination URLs.
@@ -201,7 +214,9 @@ before opening another form.
 | 409 | Another operation is running, or the form expired or was replaced. |
 | 422 | Jackett rejected the credentials or CAPTCHA. Start a new setup. |
 | 429 | Wait before retrying. |
-| 502 / 504 | Check sidecar access, the response from Jackett and the timeout. |
+| 502 | Check Jackett availability, administrative access and response format. |
+| 503 | Jackett reported a browser check. The message distinguishes missing FlareSolverr configuration from a failed check. |
+| 504 | Check the Jackett timeout and verify the saved state before retrying. |
 
 ### Search sessions
 

@@ -5,7 +5,7 @@ The Helm chart installs:
 - one Peerphonic backend pod;
 - the optional administration dashboard and independent listener player;
 - a dedicated PostgreSQL StatefulSet and PVC by default;
-- an optional Jackett sidecar with its own PVC
+- an optional Jackett sidecar with its own PVC and optional FlareSolverr support
 - an optional slskd sidecar sharing the Peerphonic data PVC;
 - Services for HTTP, BitTorrent TCP/UDP, and Soulseek TCP;
 - optional Ingress and scheduled metadata backups.
@@ -132,9 +132,36 @@ allows **Configure RuTracker** and **Check** without opening port 9117.
 See [discovery diagnostics](../operations.md#torrent-discovery-diagnostics)
 if the tracker is unavailable.
 
-To disable the sidecar, set `jackett.enabled: false` and upgrade the release.
+To disable Jackett, turn off both `jackett.flareSolverr.enabled` and
+`jackett.enabled`, then upgrade the release.
 Keep the key and claim for a later upgrade. When reusing a retained PVC, put
 its name in `jackett.persistence.existingClaim` before enabling the sidecar.
+
+### Optional FlareSolverr for Jackett
+
+If RuTracker requires a browser check, merge these settings into your existing
+values file and upgrade the release. Keep the same Jackett key and PVC.
+
+```yaml
+jackett:
+  enabled: true
+  timeoutSeconds: 120
+  flareSolverr:
+    enabled: true
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {cpu: "1", memory: 1Gi}
+```
+
+The chart defaults to FlareSolverr off. The repository's
+[`values-k3s.yaml`](../../deploy/values-k3s.yaml) enables it. The browser runs as
+a separate non-root container with no Secret or PVC mounts. It listens only on
+`127.0.0.1:8191` inside the backend pod. Keep this port private.
+Allow time for browser startup, then [verify the connection](../operations.md#torrent-discovery-diagnostics).
+
+To remove the browser, set `jackett.flareSolverr.enabled: false`, restore the
+previous timeout and upgrade. Jackett clears the managed URL on its next start.
+The backend restarts briefly on either change.
 
 ## Listener player
 
