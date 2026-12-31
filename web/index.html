@@ -6,7 +6,6 @@
   <meta name="color-scheme" content="dark">
   <title>Peerphonic</title>
   <link rel="stylesheet" href="/styles.css">
-  <script src="/discovery-settings.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -67,7 +66,7 @@
           </button>
           <button class="nav-item" type="button" data-page="settings" data-required-permission="sources.manage">
             <span class="nav-icon" aria-hidden="true">07</span>
-            <span><strong>Settings</strong><small>Indexers and transfers</small></span>
+            <span><strong>Settings</strong><small>Transfer limits</small></span>
           </button>
         </nav>
         <div class="account-card">
@@ -110,114 +109,6 @@
           <section class="panel" aria-labelledby="scan-history-title">
             <div class="section-heading"><div><p class="eyebrow">MAINTENANCE LOG</p><h2 id="scan-history-title">Recent scans</h2><p class="section-description">Periodic and manually requested catalog maintenance, including warnings.</p></div></div>
             <div id="scan-history" class="source-list"></div>
-          </section>
-
-          <section class="panel" aria-labelledby="discovery-title">
-            <div class="section-heading">
-              <div><p class="eyebrow">INDEXERS</p><h2 id="discovery-title">Torrent discovery</h2><p class="section-description">Search configured indexers without adding anything to the library.</p></div>
-              <div class="source-actions">
-                <span id="discovery-count" class="pill">No search</span>
-                <button class="button secondary" id="manage-indexers" type="button">Manage indexers</button>
-              </div>
-            </div>
-            <form id="discovery-form" class="search-form">
-              <label>Search terms<input id="discovery-query" type="search" maxlength="512" placeholder="Artist, album, author or book" autocomplete="off" required></label>
-              <label>Content<select id="discovery-scope">
-                <option value="music">Music</option>
-                <option value="audiobook">Audiobooks</option>
-                <option value="all">All audio</option>
-              </select></label>
-              <div class="source-actions">
-                <button class="button primary" type="submit">Search</button>
-                <button id="discovery-cancel" class="button secondary" type="button" hidden>Cancel</button>
-              </div>
-            </form>
-            <div id="discovery-controls" hidden>
-              <div class="discovery-order">
-                <label>Sort by<select id="discovery-sort">
-                  <option value="relevance">Relevance</option>
-                  <option value="title">Title</option>
-                  <option value="size">Size</option>
-                  <option value="seeders">Seeders</option>
-                  <option value="publishedAt">Published</option>
-                  <option value="year">Year</option>
-                </select></label>
-                <label>Order<select id="discovery-order">
-                  <option value="desc">Descending</option>
-                  <option value="asc">Ascending</option>
-                </select></label>
-              </div>
-              <details id="discovery-refine">
-                <summary>Filters <span id="discovery-filter-count"></span></summary>
-                <form id="discovery-filters">
-                  <div class="discovery-fields">
-                    <label>Content type<select name="contentKind">
-                      <option value="">Any in scope</option>
-                      <option value="music">Music</option>
-                      <option value="audiobook">Audiobook</option>
-                      <option value="unknown">Unknown</option>
-                    </select></label>
-                    <label>Collection<select name="collectionKind">
-                      <option value="">Any collection</option>
-                      <option value="album">Album</option>
-                      <option value="single">Single</option>
-                      <option value="compilation">Compilation</option>
-                      <option value="discography">Discography</option>
-                      <option value="book">Book</option>
-                      <option value="book_series">Book series</option>
-                      <option value="author_collection">Author collection</option>
-                      <option value="unknown">Unknown</option>
-                    </select></label>
-                    <label>Indexer<select name="indexer"><option value="">All indexers</option></select></label>
-                    <label>Formats<input name="formats" placeholder="FLAC, MP3" autocomplete="off"></label>
-                    <label>Min size (MiB)<input name="minSizeBytes" type="number" min="0" step="any"></label>
-                    <label>Max size (MiB)<input name="maxSizeBytes" type="number" min="0" step="any"></label>
-                    <label>From year<input name="fromYear" type="number" min="0" max="9999"></label>
-                    <label>To year<input name="toYear" type="number" min="0" max="9999"></label>
-                    <label>Author<input name="author" autocomplete="off"></label>
-                    <label>Series<input name="series" autocomplete="off"></label>
-                    <label>Min seeders<input name="minSeeders" type="number" min="0"></label>
-                    <label class="discovery-free"><input name="freeleechOnly" type="checkbox" value="true">Freeleech only</label>
-                  </div>
-                  <div class="source-actions">
-                    <button id="discovery-clear" class="button secondary" type="button">Clear filters</button>
-                    <button class="button primary" type="submit">Apply filters</button>
-                  </div>
-                </form>
-              </details>
-              <p class="integration-hint">Content types and formats are estimates based on indexer listings.</p>
-            </div>
-            <p id="discovery-message" class="form-message" role="status"></p>
-            <ul id="discovery-sources" aria-label="Indexer status"></ul>
-            <div id="discovery-results" class="source-list"></div>
-            <dialog id="discovery-preview" aria-labelledby="preview-title" aria-describedby="preview-status">
-              <p class="eyebrow">TORRENT PREVIEW</p>
-              <h3 id="preview-title"></h3>
-              <p id="preview-source" class="muted"></p>
-              <p id="preview-status" class="form-message" role="status"></p>
-              <div id="preview-contents" role="region" aria-label="Torrent contents" tabindex="0" hidden></div>
-              <label id="preview-type" hidden>Content type
-                <select id="preview-kind" required>
-                  <option value="">Choose content type</option>
-                  <option value="music">Music</option>
-                  <option value="audiobook">Audiobook</option>
-                </select>
-              </label>
-              <p id="preview-feedback" class="form-message" role="status" hidden></p>
-              <div class="source-actions" id="preview-actions">
-                <button id="preview-close" class="button secondary" type="button" autofocus>Close</button>
-                <button id="preview-confirm" class="button primary" type="button" hidden>Confirm selection</button>
-                <button id="preview-import" class="button primary" type="button" hidden>Import to library</button>
-                <button id="preview-again" class="button primary" type="button" hidden>Preview again</button>
-                <button id="preview-peers" class="button primary" type="button" hidden>Fetch metadata from peers</button>
-              </div>
-            </dialog>
-            <div id="discovery-pages" class="source-actions" hidden>
-              <button id="discovery-prev" class="button secondary" type="button">Previous</button>
-              <span id="discovery-range" class="pill"></span>
-              <button id="discovery-next" class="button secondary" type="button">Next</button>
-              <button id="discovery-more" class="button primary" type="button" hidden>Load more</button>
-            </div>
           </section>
 
           <section id="sources-section" class="panel" aria-labelledby="sources-title">
@@ -361,72 +252,6 @@
         </section>
 
         <section class="dashboard-page" data-page-panel="settings" hidden>
-          <section class="panel" id="indexer-settings" aria-labelledby="indexer-title">
-            <div class="section-heading">
-              <div><p class="eyebrow">INDEXERS</p><h2 id="indexer-title" tabindex="-1">Torrent discovery</h2>
-                <p class="section-description">Connect Jackett or Prowlarr to search from Sources.</p>
-              </div>
-              <div class="source-actions">
-                <button class="button ghost" type="button" id="reload-indexers">Reload</button>
-                <button class="button secondary" type="button" id="edit-defaults" disabled>Search defaults</button>
-                <button class="button primary" type="button" id="add-connection" disabled>Add connection</button>
-              </div>
-            </div>
-            <div class="source-list" id="indexer-connections"></div>
-            <p class="form-message" id="indexer-message" role="status"></p>
-
-            <dialog id="indexer-dialog" aria-labelledby="indexer-dialog-title">
-              <form autocomplete="off">
-                <p class="eyebrow">TORRENT DISCOVERY</p>
-                <h3 id="indexer-dialog-title"></h3>
-                <fieldset></fieldset>
-                <p class="form-message" role="status"></p>
-                <div class="source-actions">
-                  <button class="button secondary" type="button" id="cancel-indexer">Cancel</button>
-                  <button class="button primary" type="submit">Save changes</button>
-                </div>
-              </form>
-            </dialog>
-            <template id="rutracker-fields">
-              <p class="section-description">Managed Jackett tests the login and stores the tracker settings. Peerphonic does not save your RuTracker password.</p>
-              <div class="discovery-fields">
-                <label>RuTracker username<input name="username" required autocomplete="off" maxlength="512"></label>
-                <label>Password<input name="password" type="password" required autocomplete="new-password" maxlength="4096"></label>
-                <label class="wide" hidden>CAPTCHA
-                  <img alt="RuTracker CAPTCHA">
-                  <input name="captchaText" autocomplete="off" maxlength="256" disabled>
-                </label>
-              </div>
-            </template>
-            <template id="connection-fields">
-              <div class="discovery-fields">
-                <label>Name<input name="displayName" required placeholder="Home"></label>
-                <label>Provider<select name="provider"><option value="jackett">Jackett</option><option value="prowlarr">Prowlarr</option></select></label>
-                <label class="wide">Torznab URL<input name="url" type="url" required placeholder="https://prowlarr.example/1/api"></label>
-                <label>API key<input name="apiKey" type="password" autocomplete="new-password"></label>
-                <label>Timeout (seconds)<input name="timeoutSeconds" type="number" min="1" max="300" required></label>
-              </div>
-              <p class="section-description">Use the Torznab endpoint without a query string. Enter a new key when changing the provider or URL.</p>
-            </template>
-            <template id="indexer-fields">
-              <div class="section-heading compact">
-                <h3>Indexers</h3>
-                <button type="button" class="button secondary" id="add-indexer">Add indexer</button>
-              </div>
-              <p class="section-description">Leave the list empty to use all advertised indexers. Lower priorities run first. Optional category IDs are comma-separated, e.g. 3000 for audio or 3030 for audiobooks.</p>
-              <datalist id="indexer-options"></datalist>
-              <div id="indexer-rows"></div>
-            </template>
-            <template id="indexer-row">
-              <div class="indexer-row">
-                <label>Indexer ID<input name="indexerId" list="indexer-options" required></label>
-                <label>Priority<input name="priority" type="number" min="0" required value="0"></label>
-                <label>Categories<input name="categories" placeholder="3000, 3030"></label>
-                <button type="button" class="button ghost">Remove</button>
-              </div>
-            </template>
-          </section>
-
           <section class="panel" aria-labelledby="soulseek-settings-title">
             <div class="section-heading">
               <div><p class="eyebrow">MUSIC PROVIDER</p><h2 id="soulseek-settings-title">Soulseek via slskd</h2><p class="section-description">Peerphonic uses the slskd HTTP API as an isolated Soulseek adapter.</p></div>
