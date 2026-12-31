@@ -34,6 +34,33 @@ Add tests for meaningful behavior and focused adapter integration. Database
 schema changes require migrations for both supported metadata backends where
 applicable.
 
+## Unified search acceptance
+
+Run from `backend/`. The provider fixtures need no external accounts or network
+services.
+
+```bash
+go test -race -count=1 ./internal/core/services ./internal/api/opensubsonic \
+  -run 'TestUnifiedSearch|TestClientSearch|TestSearch3|TestLegacyDiscovery|TestStreamRefreshes'
+go test -race -count=1 ./internal/adapters/providers/soulseek \
+  -run 'TestSlskdResolveAfterEnqueuedTransferAlreadyFailed|TestSlskdResolveRejectsFailedTransferBeforeOpeningStream'
+```
+
+The service tests cover permission and query boundaries, concurrent providers,
+timeouts, cancellation, deduplication and per-offer actions. The HTTP tests
+exercise both response formats, temporary song lookup, the first stream or
+download and recovery from stale sources. Keep the existing catalog-only
+offset behavior covered until external pagination has its own contract.
+
+To add a track search provider, register a `ClientSearchProvider` in
+`cmd/peerphonic/app.go` only when configured. Supply a uniquely named
+`ports.SourceSearcher`, a client permission and a capability function. Set
+query limits and a timeout where needed. Respect context cancellation and
+return opaque IDs that remain distinct across providers. Before enabling
+client results, implement temporary ID lookup and playback for that source,
+including download and cache restrictions. Search capabilities alone cannot
+enforce those restrictions.
+
 ## Dashboard check
 
 ```bash

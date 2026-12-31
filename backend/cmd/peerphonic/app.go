@@ -116,6 +116,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		return fail(fmt.Errorf("initialize transfer settings: %w", err))
 	}
 	var soulseekMonitor ports.ProviderStatusMonitor
+	var clientProviders []services.ClientSearchProvider
 	var soulseekSearch ports.SourceSearcher
 	var soulseekDiscovery *services.DiscoveryService
 	if cfg.SlskdURL != "" {
@@ -139,6 +140,7 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 		soulseekMonitor = soulseekClient
 		soulseekDiscovery = services.NewDiscoveryService(soulseekClient, catalog)
 		soulseekSearch = soulseekDiscovery
+		clientProviders = append(clientProviders, services.SoulseekClientSearch(soulseekDiscovery))
 	}
 	blobs, err := filesystem.New(cfg.CacheDir)
 	if err != nil {
@@ -262,8 +264,9 @@ func buildApplication(ctx context.Context, cfg config.Config, logger *slog.Logge
 	mux.Handle("/api/v1/audit", peerphonic.NewAuditHandler(catalog, userService))
 	playerSessions := peerphonic.NewPlayerSessions(userService, catalog)
 	mux.Handle("/api/v1/player/session", playerSessions)
-	mux.Handle("/rest/", opensubsonic.NewHandlerWithAuthenticatorDiscoveryAndTranscoder(
-		catalog, streaming, artwork, userService, soulseekDiscovery, transcoder, scanManager,
+	clientSearch := services.NewUnifiedSearchService(catalog, clientProviders...)
+	mux.Handle("/rest/", opensubsonic.NewClientHandler(
+		catalog, streaming, artwork, userService, clientSearch, soulseekDiscovery, transcoder, scanManager,
 	).WithPlayerSessions(playerSessions.User))
 	mux.Handle("/", peerphonic.NewHandlerWithAuthenticatorAndCatalog(
 		cacheStatus, torrentImporter, torrentImporter, torrentManager, torrentProvider, downloadService,

@@ -40,6 +40,12 @@ Soulseek is implemented through a separately authenticated slskd API. Peerphonic
 can search, preview a remote directory, add track or album metadata, enqueue one
 file on demand, read a growing incomplete file, and reuse completed downloads.
 
+The dashboard and [client search](opensubsonic.md#search-behavior) share
+in-memory discovery results. Temporary IDs are valid for 30 minutes from
+discovery and unsaved results disappear on restart. A listener needs client
+search access to look up or play a temporary match. Once saved, the recording
+is part of the shared catalog and uses normal catalog access rules.
+
 Peerphonic and slskd must share completed and incomplete storage. Their absolute
 paths can differ only when both map to the same underlying directories. The Helm
 chart avoids this mismatch by running slskd as a sidecar with the same PVC.

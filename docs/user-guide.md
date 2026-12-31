@@ -83,9 +83,17 @@ may be added as an individual track or reviewed and added as a remote album.
 Adding catalog metadata does not start the audio transfer; playback fetches the
 selected file. Completed files stay in the shared cache.
 
-Client-side Soulseek search is a separate permission. Local catalog matches are
-returned first, and temporary remote matches fill remaining result slots. A
-provider outage does not make local search fail.
+In **Users**, grant `soulseek.client-search` to let a listener find temporary
+Soulseek songs from an OpenSubsonic client or the web player. Dashboard search,
+add and source management permissions alone do not enable this. Eligible
+queries are sent to slskd when the catalog leaves room for more songs.
+
+For example, a client requesting ten songs might show seven catalog matches
+and up to three Soulseek matches. Searching and opening song details leave the
+library unchanged. Playing or downloading a temporary song adds it to the
+catalog, even when the listener cannot add tracks manually in the dashboard.
+If a temporary result expires, search again. Catalog search stays available
+during a Soulseek outage. See [client search rules](opensubsonic.md#search-behavior).
 
 ## Download and offline buttons in clients
 

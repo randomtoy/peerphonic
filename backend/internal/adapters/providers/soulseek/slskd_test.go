@@ -984,6 +984,34 @@ func TestSlskdDownloadCanBeCancelledAndRetried(t *testing.T) {
 	}
 }
 
+func TestSlskdResolveAfterEnqueuedTransferAlreadyFailed(t *testing.T) {
+	t.Parallel()
+	client, err := NewSlskd("http://slskd:5030", "key", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.SetMediaDirectories(t.TempDir(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+
+	// A second listener joins between the monitor recording a rejection
+	// and the coordinator removing the job from the active set.
+	remote := remoteFileRef{Peer: "stale-peer", Path: "song.mp3", Size: 10}
+	encoded, _ := json.Marshal(remote)
+	ref := domain.SourceRef{Provider: Name, Key: base64.RawURLEncoding.EncodeToString(encoded)}
+	job := &downloadJob{ready: make(chan struct{}), done: make(chan struct{})}
+	job.markEnqueued()
+	job.err = errors.New("File not shared")
+	job.finished = true
+	close(job.done)
+	client.downloads.jobs[ref.Key] = job
+	_, err = client.Resolve(t.Context(), "track", ref)
+	if !errors.Is(err, ports.ErrSourceUnavailable) || !strings.Contains(err.Error(), "File not shared") {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+}
+
 func TestSlskdResolveRejectsFailedTransferBeforeOpeningStream(t *testing.T) {
 	t.Parallel()
 

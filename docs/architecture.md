@@ -27,6 +27,34 @@ management through small ports.
 Interfaces live near their consumers. A port is introduced at a real
 infrastructure boundary, not merely for theoretical abstraction.
 
+## Unified client search
+
+Both OpenSubsonic search formats call `UnifiedSearchService.Search` with the
+authenticated user and a `ports.CatalogSearch`. The HTTP adapter validates
+parameters and translates results into the requested wire format.
+
+1. Read the requested page through the catalog search port. It includes tracks
+   already known through any provider, even when their audio is remote.
+2. If song slots remain, check each registered provider's client permission
+   and query rules. Run eligible `ports.SourceSearcher` calls concurrently
+   under the request context. A provider may set a shorter timeout.
+3. Merge successful batches in registration order, preserving each provider's
+   ordering. Skip unavailable offers and duplicates on this page. A failed
+   provider contributes no songs. Catalog errors and request cancellation
+   propagate to the caller.
+
+A `SearchHit` carries a logical track. For catalog matches, playback selects
+the physical source later. External matches also carry an `ExternalOffer`
+with a provider name, actions and cache policy. These describe the offer at
+search time. The playback path must verify access again before opening media.
+Search leaves the catalog and media cache unchanged.
+
+The application registers the same optional Soulseek `DiscoveryService` for
+client search and temporary ID lookup. It owns the in-memory results and
+persists selected sources on playback or download. The dashboard can also
+add a selection explicitly. Tracks imported from torrent files or
+magnet links participate in catalog search after registration.
+
 ## Metadata storage
 
 SQLite and PostgreSQL implement the same catalog-oriented ports. Migrations are
@@ -56,8 +84,9 @@ from spreading protocol-specific concepts through the core.
 
 `/rest/*` is the OpenSubsonic compatibility adapter. `/api/v1/*` exposes
 Peerphonic-specific administration, source management, monitoring, and health.
-The static web application consumes only the latter and is optional; third-party
-music clients can use the backend without it.
+The optional administration dashboard uses the Peerphonic API. The listener
+player uses OpenSubsonic for music and a Peerphonic endpoint for browser
+sessions. Third-party clients work without either web application.
 
 ## Deployment constraints
 
