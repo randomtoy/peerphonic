@@ -292,7 +292,7 @@ func (m *Importer) fetchAndSave(record importRecord) (importRecord, error) {
 	var kind domain.ContentKind
 	if record.Review != nil {
 		if m.reviewedFetcher == nil {
-			return record, ports.ErrUnsupportedSearch
+			return record, errors.New("reviewed metadata fetcher unavailable")
 		}
 		fetcher = m.reviewedFetcher
 		kind = record.Review.ContentKind

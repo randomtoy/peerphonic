@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/randomtoy/peerphonic/backend/internal/core/domain"
 )
 
 type Config struct {
@@ -34,11 +32,6 @@ type Config struct {
 	Password              string `json:"password"`
 	Scan                  bool   `json:"scan_on_start"`
 	ScanIntervalSeconds   int    `json:"scan_interval_seconds"`
-	JackettEnabled        bool   `json:"jackett_enabled"`
-	JackettURL            string `json:"jackett_url"`
-	JackettTimeoutSeconds int    `json:"jackett_timeout_seconds"`
-	JackettAPIKeyFile     string `json:"jackett_api_key_file"`
-	JackettAPIKey         string `json:"-"`
 	SlskdURL              string `json:"slskd_url"`
 	SlskdAPIKey           string `json:"slskd_api_key"`
 	SlskdTimeoutSeconds   int    `json:"slskd_timeout_seconds"`
@@ -69,8 +62,6 @@ func Defaults() Config {
 		Password:              "admin",
 		Scan:                  true,
 		ScanIntervalSeconds:   300,
-		JackettURL:            "http://127.0.0.1:9117",
-		JackettTimeoutSeconds: 15,
 		SlskdTimeoutSeconds:   15,
 		SlskdMaxDownloads:     2,
 		SlskdRetryAttempts:    3,
@@ -124,10 +115,6 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, error) 
 	flags.StringVar(&cfg.Password, "password", cfg.Password, "OpenSubsonic password")
 	flags.BoolVar(&cfg.Scan, "scan", cfg.Scan, "scan music directory on startup")
 	flags.IntVar(&cfg.ScanIntervalSeconds, "scan-interval", cfg.ScanIntervalSeconds, "background library scan interval in seconds (0 disables it)")
-	flags.BoolVar(&cfg.JackettEnabled, "jackett-enabled", cfg.JackettEnabled, "enable managed Jackett")
-	flags.StringVar(&cfg.JackettURL, "jackett-url", cfg.JackettURL, "managed Jackett base URL")
-	flags.IntVar(&cfg.JackettTimeoutSeconds, "jackett-timeout", cfg.JackettTimeoutSeconds, "managed Jackett timeout in seconds")
-	flags.StringVar(&cfg.JackettAPIKeyFile, "jackett-api-key-file", cfg.JackettAPIKeyFile, "managed Jackett API key file")
 	flags.StringVar(&cfg.SlskdURL, "slskd-url", cfg.SlskdURL, "slskd HTTP API base URL")
 	flags.IntVar(&cfg.SlskdTimeoutSeconds, "slskd-timeout", cfg.SlskdTimeoutSeconds, "slskd API timeout in seconds")
 	flags.StringVar(&cfg.SlskdDownloadsDir, "slskd-downloads", cfg.SlskdDownloadsDir, "shared slskd completed downloads directory")
@@ -170,17 +157,6 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, error) 
 	}
 	if cfg.ScanIntervalSeconds < 0 {
 		return Config{}, errors.New("scan interval must be non-negative")
-	}
-	if cfg.JackettEnabled {
-		if cfg.JackettTimeoutSeconds <= 0 || cfg.JackettTimeoutSeconds > 300 {
-			return Config{}, errors.New("Jackett timeout must be between 1 and 300 seconds")
-		}
-		if (strings.TrimSpace(cfg.JackettAPIKey) == "") == (cfg.JackettAPIKeyFile == "") {
-			return Config{}, errors.New("set exactly one of PEERPHONIC_JACKETT_API_KEY or a Jackett API key file")
-		}
-		if !domain.ValidDiscoveryURL(cfg.JackettURL) {
-			return Config{}, errors.New("invalid managed Jackett URL")
-		}
 	}
 	if cfg.SlskdTimeoutSeconds <= 0 {
 		return Config{}, errors.New("slskd timeout must be positive")
@@ -268,9 +244,6 @@ func applyEnv(cfg *Config, lookup func(string) (string, bool)) error {
 		"PEERPHONIC_TORRENT_DIR":          &cfg.TorrentDir,
 		"PEERPHONIC_USERNAME":             &cfg.Username,
 		"PEERPHONIC_PASSWORD":             &cfg.Password,
-		"PEERPHONIC_JACKETT_URL":          &cfg.JackettURL,
-		"PEERPHONIC_JACKETT_API_KEY":      &cfg.JackettAPIKey,
-		"PEERPHONIC_JACKETT_API_KEY_FILE": &cfg.JackettAPIKeyFile,
 		"PEERPHONIC_SLSKD_URL":            &cfg.SlskdURL,
 		"PEERPHONIC_SLSKD_API_KEY":        &cfg.SlskdAPIKey,
 		"PEERPHONIC_SLSKD_DOWNLOADS_DIR":  &cfg.SlskdDownloadsDir,
@@ -280,13 +253,6 @@ func applyEnv(cfg *Config, lookup func(string) (string, bool)) error {
 		if value, ok := lookup(key); ok {
 			*target = value
 		}
-	}
-	if value, ok := lookup("PEERPHONIC_JACKETT_ENABLED"); ok {
-		parsed, err := strconv.ParseBool(value)
-		if err != nil {
-			return fmt.Errorf("parse PEERPHONIC_JACKETT_ENABLED: %w", err)
-		}
-		cfg.JackettEnabled = parsed
 	}
 	if value, ok := lookup("PEERPHONIC_SCAN_ON_START"); ok {
 		parsed, err := strconv.ParseBool(value)
@@ -359,7 +325,6 @@ func applyEnv(cfg *Config, lookup func(string) (string, bool)) error {
 		cfg.TorrentDownloadLimit = parsed
 	}
 	for key, target := range map[string]*int{
-		"PEERPHONIC_JACKETT_TIMEOUT_SECONDS":         &cfg.JackettTimeoutSeconds,
 		"PEERPHONIC_TORRENT_MAX_ACTIVE_DOWNLOADS":    &cfg.TorrentMaxDownloads,
 		"PEERPHONIC_SLSKD_MAX_ACTIVE_DOWNLOADS":      &cfg.SlskdMaxDownloads,
 		"PEERPHONIC_SLSKD_RETRY_ATTEMPTS":            &cfg.SlskdRetryAttempts,
@@ -377,25 +342,4 @@ func applyEnv(cfg *Config, lookup func(string) (string, bool)) error {
 		}
 	}
 	return nil
-}
-
-// JackettKey reads the mounted secret on demand so key rotation and a
-// temporarily missing file do not require restarting the media server.
-func (cfg Config) JackettKey() (string, error) {
-	if !cfg.JackettEnabled {
-		return "", errors.New("managed Jackett is disabled")
-	}
-	key := cfg.JackettAPIKey
-	if cfg.JackettAPIKeyFile != "" {
-		data, err := os.ReadFile(cfg.JackettAPIKeyFile)
-		if err != nil {
-			return "", errors.New("managed Jackett API key file unavailable")
-		}
-		key = string(data)
-	}
-	key = strings.TrimSpace(key)
-	if key == "" || strings.ContainsAny(key, "\r\n") {
-		return "", errors.New("invalid managed Jackett API key")
-	}
-	return key, nil
 }

@@ -43,3 +43,13 @@ type SourceImportManager interface {
 	RetrySourceImport(ctx context.Context, id string, updatedAt time.Time, from domain.SourceImportState) (domain.SourceImport, error)
 	SourceImports(ctx context.Context) ([]domain.SourceImport, error)
 }
+
+const MaxTorrentMetadataBytes = 16 << 20
+
+var (
+	ErrUnsafeMetadataPath = errors.New("unsafe torrent file path")
+	ErrNoAudioFiles       = errors.New("torrent contains no supported audio files")
+	ErrMetadataTooLarge   = errors.New("torrent metadata exceeds size limit")
+	ErrInvalidMetadata    = errors.New("invalid torrent metadata")
+	ErrMetadataMismatch   = errors.New("torrent metadata does not match selected offer")
+)

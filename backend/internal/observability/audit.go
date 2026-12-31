@@ -31,7 +31,7 @@ func (m *AuditMiddleware) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		requestID := strings.TrimSpace(request.Header.Get("X-Request-ID"))
-		if discoveryRoute(request) != "" || requestID == "" || len(requestID) > 128 {
+		if importRoute(request) != "" || requestID == "" || len(requestID) > 128 {
 			requestID = randomRequestID()
 		}
 		writer.Header().Set("X-Request-ID", requestID)
@@ -50,7 +50,7 @@ func (m *AuditMiddleware) Wrap(next http.Handler) http.Handler {
 			remote = host
 		}
 		path := request.URL.Path
-		if route := discoveryRoute(request); route != "" {
+		if route := importRoute(request); route != "" {
 			path = route
 			if status == http.StatusUnauthorized || status == http.StatusTooManyRequests {
 				actor = "anonymous"
@@ -86,4 +86,18 @@ func randomRequestID() string {
 		return time.Now().UTC().Format("20060102T150405.000000000")
 	}
 	return hex.EncodeToString(buffer)
+}
+
+func importRoute(r *http.Request) string {
+	for _, prefix := range []string{"/api/v1/imports", "/api/v1/torrents"} {
+		if r.URL.Path != prefix && !strings.HasPrefix(r.URL.Path, prefix+"/") {
+			continue
+		}
+		_, route, _ := strings.Cut(r.Pattern, " ")
+		if route == prefix || strings.HasPrefix(route, prefix+"/") {
+			return route
+		}
+		return prefix + "/..."
+	}
+	return ""
 }

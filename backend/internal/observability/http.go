@@ -2,7 +2,6 @@ package observability
 
 import (
 	"fmt"
-	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -14,9 +13,9 @@ import (
 var durationBuckets = [...]float64{0.005, 0.025, 0.1, 0.5, 1, 5, 15, 60}
 
 type requestKey struct {
-	group  string
-	method string
-	status string
+	surface string
+	method  string
+	status  string
 }
 
 type durationMetric struct {
@@ -29,7 +28,6 @@ type HTTPMetrics struct {
 	mu        sync.Mutex
 	now       func() time.Time
 	requests  map[requestKey]uint64
-	discovery map[requestKey]uint64
 	inFlight  map[string]int64
 	durations map[string]durationMetric
 }
@@ -40,7 +38,7 @@ func NewHTTPMetrics() *HTTPMetrics {
 
 func newHTTPMetrics(now func() time.Time) *HTTPMetrics {
 	return &HTTPMetrics{
-		now: now, requests: make(map[requestKey]uint64), discovery: make(map[requestKey]uint64),
+		now: now, requests: make(map[requestKey]uint64),
 		inFlight: make(map[string]int64), durations: make(map[string]durationMetric),
 	}
 }
@@ -53,7 +51,7 @@ func (m *HTTPMetrics) Wrap(next http.Handler) http.Handler {
 		m.changeInFlight(surface, 1)
 		observed := &responseObserver{ResponseWriter: writer}
 		defer func() {
-			m.observe(surface, discoveryRoute(request), method, statusClass(observed.status), m.now().Sub(started))
+			m.observe(surface, method, statusClass(observed.status), m.now().Sub(started))
 			m.changeInFlight(surface, -1)
 		}()
 		next.ServeHTTP(observed, request)
@@ -61,16 +59,32 @@ func (m *HTTPMetrics) Wrap(next http.Handler) http.Handler {
 }
 
 func (m *HTTPMetrics) ServeHTTP(writer http.ResponseWriter, _ *http.Request) {
-	requests, discovery, inFlight, durations := m.snapshot()
+	requests, inFlight, durations := m.snapshot()
 	writer.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 
 	var output strings.Builder
 	output.WriteString("# HELP peerphonic_http_requests_total Completed HTTP requests by API, method, and status class.\n")
 	output.WriteString("# TYPE peerphonic_http_requests_total counter\n")
-	writeCounters(&output, "peerphonic_http_requests_total", "api", requests)
-	output.WriteString("# HELP peerphonic_discovery_requests_total Discovery and import requests by route, method, and status class.\n")
-	output.WriteString("# TYPE peerphonic_discovery_requests_total counter\n")
-	writeCounters(&output, "peerphonic_discovery_requests_total", "route", discovery)
+	requestKeys := make([]requestKey, 0, len(requests))
+	for key := range requests {
+		requestKeys = append(requestKeys, key)
+	}
+	sort.Slice(requestKeys, func(i, j int) bool {
+		left, right := requestKeys[i], requestKeys[j]
+		if left.surface != right.surface {
+			return left.surface < right.surface
+		}
+		if left.method != right.method {
+			return left.method < right.method
+		}
+		return left.status < right.status
+	})
+	for _, key := range requestKeys {
+		fmt.Fprintf(&output,
+			"peerphonic_http_requests_total{api=%q,method=%q,status=%q} %d\n",
+			key.surface, key.method, key.status, requests[key],
+		)
+	}
 
 	output.WriteString("# HELP peerphonic_http_requests_in_flight Current HTTP requests by API.\n")
 	output.WriteString("# TYPE peerphonic_http_requests_in_flight gauge\n")
@@ -100,43 +114,17 @@ func (m *HTTPMetrics) ServeHTTP(writer http.ResponseWriter, _ *http.Request) {
 	_, _ = writer.Write([]byte(output.String()))
 }
 
-func writeCounters(output *strings.Builder, name, label string, requests map[requestKey]uint64) {
-	requestKeys := make([]requestKey, 0, len(requests))
-	for key := range requests {
-		requestKeys = append(requestKeys, key)
-	}
-	sort.Slice(requestKeys, func(i, j int) bool {
-		left, right := requestKeys[i], requestKeys[j]
-		if left.group != right.group {
-			return left.group < right.group
-		}
-		if left.method != right.method {
-			return left.method < right.method
-		}
-		return left.status < right.status
-	})
-	for _, key := range requestKeys {
-		fmt.Fprintf(output,
-			"%s{%s=%q,method=%q,status=%q} %d\n", name, label,
-			key.group, key.method, key.status, requests[key],
-		)
-	}
-}
-
 func (m *HTTPMetrics) changeInFlight(surface string, delta int64) {
 	m.mu.Lock()
 	m.inFlight[surface] += delta
 	m.mu.Unlock()
 }
 
-func (m *HTTPMetrics) observe(surface, route, method, status string, duration time.Duration) {
+func (m *HTTPMetrics) observe(surface, method, status string, duration time.Duration) {
 	seconds := max(0, duration.Seconds())
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.requests[requestKey{group: surface, method: method, status: status}]++
-	if route != "" {
-		m.discovery[requestKey{group: route, method: method, status: status}]++
-	}
+	m.requests[requestKey{surface: surface, method: method, status: status}]++
 	metric := m.durations[surface]
 	metric.count++
 	metric.sum += seconds
@@ -148,26 +136,26 @@ func (m *HTTPMetrics) observe(surface, route, method, status string, duration ti
 	m.durations[surface] = metric
 }
 
-func (m *HTTPMetrics) snapshot() (map[requestKey]uint64, map[requestKey]uint64, map[string]int64, map[string]durationMetric) {
+func (m *HTTPMetrics) snapshot() (
+	map[requestKey]uint64,
+	map[string]int64,
+	map[string]durationMetric,
+) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return maps.Clone(m.requests), maps.Clone(m.discovery), maps.Clone(m.inFlight), maps.Clone(m.durations)
-}
-
-// Only server-defined ServeMux templates can become labels. A rate-limited
-// or unmatched request may have no pattern, so use a fixed fallback.
-func discoveryRoute(r *http.Request) string {
-	for _, prefix := range []string{"/api/v1/discovery", "/api/v1/settings/discovery", "/api/v1/imports", "/api/v1/torrents"} {
-		if r.URL.Path != prefix && !strings.HasPrefix(r.URL.Path, prefix+"/") {
-			continue
-		}
-		_, route, _ := strings.Cut(r.Pattern, " ")
-		if route == prefix || strings.HasPrefix(route, prefix+"/") {
-			return route
-		}
-		return prefix + "/..."
+	requests := make(map[requestKey]uint64, len(m.requests))
+	for key, value := range m.requests {
+		requests[key] = value
 	}
-	return ""
+	inFlight := make(map[string]int64, len(m.inFlight))
+	for key, value := range m.inFlight {
+		inFlight[key] = value
+	}
+	durations := make(map[string]durationMetric, len(m.durations))
+	for key, value := range m.durations {
+		durations[key] = value
+	}
+	return requests, inFlight, durations
 }
 
 func requestSurface(path string) string {

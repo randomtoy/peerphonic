@@ -49,21 +49,6 @@ func (c *CredentialCodec) Encode(password string) ([]byte, []byte, error) {
 	return hash, sealed, nil
 }
 
-// SealAPIKey binds an API key to the connection that may use it. Password
-// tokens keep their original format and have no associated data.
-func (c *CredentialCodec) SealAPIKey(connectionID, endpoint, key string) ([]byte, error) {
-	return c.seal(key, apiKeyContext(connectionID, endpoint))
-}
-
-func (c *CredentialCodec) OpenAPIKey(connectionID, endpoint string, encrypted []byte) (string, error) {
-	plaintext, err := c.open(encrypted, apiKeyContext(connectionID, endpoint))
-	return string(plaintext), err
-}
-
-func apiKeyContext(connectionID, endpoint string) []byte {
-	return []byte("discovery-api-key\x00" + connectionID + "\x00" + endpoint)
-}
-
 // Import locators are scoped to one job and cannot be used as credentials.
 func (c *CredentialCodec) SealImportURI(id, uri string) ([]byte, error) {
 	return c.seal(uri, []byte("import-uri\x00"+id))

@@ -45,33 +45,3 @@ func TestCredentialCodecPersistsKeyAndProtectsPassword(t *testing.T) {
 		t.Fatalf("credential key mode = %o, want 600", info.Mode().Perm())
 	}
 }
-
-func TestAPIKeysAreBoundToConnectionAndEndpoint(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "auth.key")
-	codec, err := NewCredentialCodec(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := string(bytes.Repeat([]byte("secret"), 20))
-	const endpoint = "https://example.test/torznab"
-	sealed, err := codec.SealAPIKey("first", endpoint, key)
-	if err != nil || bytes.Contains(sealed, []byte(key)) {
-		t.Fatalf("seal API key: %v", err)
-	}
-	reopened, err := NewCredentialCodec(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := reopened.OpenAPIKey("first", endpoint, sealed); err != nil || got != key {
-		t.Fatalf("restore API key: %v", err)
-	}
-	if _, err := reopened.OpenAPIKey("second", endpoint, sealed); err == nil {
-		t.Fatal("accepted a different connection")
-	}
-	if _, err := reopened.OpenAPIKey("first", endpoint+"/other", sealed); err == nil {
-		t.Fatal("accepted a different endpoint")
-	}
-	if _, err := reopened.DecryptToken(sealed); err == nil {
-		t.Fatal("accepted an API key as a password token")
-	}
-}
