@@ -16,10 +16,11 @@ mkdir "$MUSIC_DIR" "$JACKETT_CONFIG_DIR"
 touch "$JACKETT_API_KEY_FILE"
 base=("${compose[@]}" -p jackett-check -f compose.yaml)
 "${base[@]}" config --format json | jq -e '
-  .services.jackett == null and .services.peerphonic.environment.PEERPHONIC_JACKETT_ENABLED == null
+  .services.flaresolverr == null and .services.jackett == null and .services.peerphonic.environment.PEERPHONIC_JACKETT_ENABLED == null
 ' >/dev/null
 "${base[@]}" -f compose.jackett.yaml config --format json | jq -e '
   .services as $s |
+  $s.flaresolverr == null and
   $s.jackett.network_mode == "service:peerphonic" and
   ($s.jackett.ports | length) == 0 and
   all($s.peerphonic.ports[]; .target != 9117) and
@@ -73,3 +74,52 @@ grep -q 'jackett.apiKey is required' "$work/error"
 "${generated[@]}" --set-string jackett.apiKey=bootstrap-test-value > "$work/generated"
 grep -q '"jackett-api-key": "bootstrap-test-value"' "$work/generated"
 test "$(grep -c bootstrap-test-value "$work/generated")" -eq 1
+
+# FlareSolverr is a separate opt-in and shares only the network namespace.
+"${base[@]}" -f compose.jackett.yaml -f compose.flaresolverr.yaml config --format json | jq -e '
+  .services as $s |
+  $s.jackett.environment.JACKETT_FLARESOLVERR_ENABLED == "true" and
+  $s.flaresolverr.network_mode == "service:peerphonic" and
+  $s.flaresolverr.environment.HOST == "127.0.0.1" and
+  ($s.flaresolverr | [.ports, .volumes, .secrets] | all(length == 0)) and
+  all($s.peerphonic.ports[]; .target != 8191)
+' >/dev/null
+test "$(grep -c 'name: flaresolverr$' "$work/on")" -eq 0
+if "${render[@]}" --set jackett.flareSolverr.enabled=true >/dev/null 2>"$work/error"; then
+  echo "FlareSolverr requires managed Jackett" >&2
+  exit 1
+fi
+grep -q 'requires jackett.enabled' "$work/error"
+"${render[@]}" -f values-k3s.yaml > "$work/solver"
+grep -q 'name: flaresolverr$' "$work/solver"
+grep -q 'value: "127.0.0.1"$' "$work/solver"
+test "$(grep -c '8191' "$work/solver")" -eq 1
+grep -q 'url=http://127.0.0.1:8191$' "$work/solver"
+
+# Exercise the packaged entrypoint on a temporary volume without starting Jackett.
+sed -e "s|/config|$work/config|g" -e "s|/run/secrets/jackett-api-key|$work/key|g" \
+    -e 's|^exec /app/Jackett/jackett .*|exit 0|' helm/peerphonic/files/start-jackett.sh > "$work/start"
+printf 'bootstrap' > "$work/key"
+config="$work/config/Jackett/ServerConfig.json"
+start() { JACKETT_FLARESOLVERR_ENABLED="$1" sh "$work/start"; }
+start false
+test ! -e "$config"
+start true
+test "$(cat "$work/config/Jackett/api_key.txt")" = bootstrap
+jq -e '.FlareSolverrUrl == "http://127.0.0.1:8191"' "$config" >/dev/null
+echo '{"APIKey":"existing","Port":9117,"FlareSolverrMaxTimeout":55000}' > "$config"
+start true
+start true
+jq -e '.APIKey == "existing" and .Port == 9117 and .FlareSolverrMaxTimeout == 55000 and
+  .FlareSolverrUrl == "http://127.0.0.1:8191"' "$config" >/dev/null
+start false
+jq -e '.APIKey == "existing" and .FlareSolverrUrl == null' "$config" >/dev/null
+for value in '{"FlareSolverrUrl":"http://custom"}' 'invalid-json'; do
+  echo "$value" > "$config"
+  start false
+  if start true 2>/dev/null; then
+    echo "Unexpected Jackett configuration replacement" >&2
+    exit 1
+  fi
+  test "$(cat "$config")" = "$value"
+done

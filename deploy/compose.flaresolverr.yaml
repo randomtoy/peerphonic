@@ -1,0 +1,18 @@
+# Apply after compose.jackett.yaml.
+services:
+  peerphonic:
+    environment:
+      PEERPHONIC_JACKETT_TIMEOUT_SECONDS: "${PEERPHONIC_JACKETT_TIMEOUT_SECONDS:-120}"
+  jackett:
+    environment:
+      JACKETT_FLARESOLVERR_ENABLED: "true"
+  flaresolverr:
+    image: "${FLARESOLVERR_IMAGE:-ghcr.io/flaresolverr/flaresolverr:v3.5.2}"
+    network_mode: service:peerphonic
+    environment:
+      HOST: "127.0.0.1"
+      LOG_LEVEL: warning
+      LOG_HTML: "false"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

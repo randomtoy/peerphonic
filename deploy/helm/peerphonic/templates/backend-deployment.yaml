@@ -1,3 +1,6 @@
+{{- if and .Values.jackett.flareSolverr.enabled (not .Values.jackett.enabled) }}
+{{- fail "jackett.flareSolverr.enabled requires jackett.enabled" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -183,6 +186,9 @@ spec:
         - name: jackett
           image: "{{ .Values.jackett.image.repository }}:{{ .Values.jackett.image.tag }}"
           imagePullPolicy: {{ .Values.jackett.image.pullPolicy }}
+          env:
+            - name: JACKETT_FLARESOLVERR_ENABLED
+              value: {{ .Values.jackett.flareSolverr.enabled | quote }}
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -202,6 +208,27 @@ spec:
             - name: jackett-key
               mountPath: /run/secrets
               readOnly: true
+        {{- if .Values.jackett.flareSolverr.enabled }}
+        - name: flaresolverr
+          image: "{{ .Values.jackett.flareSolverr.image.repository }}:{{ .Values.jackett.flareSolverr.image.tag }}"
+          imagePullPolicy: {{ .Values.jackett.flareSolverr.image.pullPolicy }}
+          env:
+            - name: HOST
+              value: "127.0.0.1"
+            - name: LOG_LEVEL
+              value: warning
+            - name: LOG_HTML
+              value: "false"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+          resources:
+            {{- toYaml .Values.jackett.flareSolverr.resources | nindent 12 }}
+        {{- end }}
         {{- end }}
         {{- if .Values.slskd.enabled }}
         - name: slskd

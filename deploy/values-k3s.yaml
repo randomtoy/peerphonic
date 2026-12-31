@@ -98,6 +98,16 @@ postgresql:
 
 jackett:
   enabled: true
+  timeoutSeconds: 120
+  flareSolverr:
+    enabled: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
   persistence:
     storageClass: local-path
     size: 1Gi

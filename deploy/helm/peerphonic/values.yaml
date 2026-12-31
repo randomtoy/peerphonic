@@ -69,6 +69,13 @@ jackett:
     pullPolicy: IfNotPresent
   apiKey: ""
   timeoutSeconds: 15
+  flareSolverr:
+    enabled: false
+    image:
+      repository: ghcr.io/flaresolverr/flaresolverr
+      tag: v3.5.2
+      pullPolicy: IfNotPresent
+    resources: {}
   persistence:
     existingClaim: ""
     storageClass: ""

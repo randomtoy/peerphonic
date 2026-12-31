@@ -196,6 +196,22 @@ jobs:
             echo "Jackett did not return its configured indexer list" >&2
             exit 1
           CHECK
+      - name: Verify optional FlareSolverr from Jackett
+        shell: bash
+        run: |
+          sidecar=$(kubectl -n "$NAMESPACE" get deployment/peerphonic -o jsonpath='{.spec.template.spec.containers[?(@.name=="flaresolverr")].name}')
+          if [[ -z "$sidecar" ]]; then exit 0; fi
+          kubectl exec -i -n "$NAMESPACE" deployment/peerphonic -c jackett -- sh -eu <<'CHECK'
+            jq -e '.FlareSolverrUrl == "http://127.0.0.1:8191"' /config/Jackett/ServerConfig.json >/dev/null
+            for attempt in $(seq 1 30); do
+              if curl -fs --max-time 3 http://127.0.0.1:8191/health | jq -e '.status == "ok"' >/dev/null; then
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "FlareSolverr did not become healthy on pod loopback" >&2
+            exit 1
+          CHECK
       - name: Cleanup credentials and tunnel
         if: always()
         shell: bash
